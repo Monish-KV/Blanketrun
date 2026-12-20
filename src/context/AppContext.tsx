@@ -198,7 +198,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AppState>(() => loadAppState());
   const [authUser, setAuthUser] = useState<UserProfile | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(awsConfigured);
-  const [demoModeEntered, setDemoModeEntered] = useState<boolean>(false);
+  const [demoModeEntered, setDemoModeEntered] = useState<boolean>(!awsConfigured);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
@@ -309,8 +309,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setActiveSection('dashboard');
     pushToast(
       'info',
-      'Demo mode active',
-      'Using Indian sample data stored locally in this browser. Not connected to AWS.'
+      'Prototype Mode active',
+      'Using Indian sample data stored locally in this browser. AWS services are not connected.'
     );
   }, [awsConfigured, pushToast]);
 
@@ -323,7 +323,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setCloudError(null);
     setSelectedShelterId(null);
     setActiveSection('dashboard');
-    pushToast('info', authUser ? 'Signed out' : 'Exited Demo Mode');
+    pushToast('info', authUser ? 'Signed out' : 'Opened entry screen');
   }, [authUser, pushToast]);
 
   const refreshCloudData = useCallback(async () => {
@@ -545,7 +545,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
       setState(res.data.state);
-      pushToast('success', 'Donation registered', `Created ${res.data.donation.id}.`);
+      pushToast(
+        'success',
+        'Donation registered',
+        `Created ${res.data.donation.id}. Email preview saved (not sent).`
+      );
       return true;
     },
     [connectionMode, warnAwsMutationPending, state, actorLabel, authActor, pushToast]
@@ -653,7 +657,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       pushToast(
         'success',
         `Allocation ${res.data.allocation.id} approved`,
-        `Created pickup task ${res.data.task.id} for ${res.data.allocation.quantity} units.`
+        `Created pickup task ${res.data.task.id} and email preview (not sent).`
       );
       return true;
     },
@@ -751,7 +755,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       pushToast(
         'success',
         `Claimed ${res.data.task.id}`,
-        `Assigned to ${res.data.task.assignedVolunteer}.`
+        `Assigned to ${res.data.task.assignedVolunteer}. Email preview saved (not sent).`
       );
       return true;
     },
@@ -777,7 +781,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       pushToast(
         'success',
         `Assigned ${res.data.task.assignedVolunteer}`,
-        `Updated task ${res.data.task.id}.`
+        `Updated task ${res.data.task.id}. Email preview saved (not sent).`
       );
       return true;
     },
@@ -807,7 +811,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
       setState(res.data.state);
-      pushToast('success', `${res.data.task.id} set to ${status}`);
+      const suffix =
+        status === 'Picked Up' || status === 'Delivered'
+          ? 'Email preview saved (not sent).'
+          : undefined;
+      pushToast('success', `${res.data.task.id} set to ${status}`, suffix);
       return true;
     },
     [connectionMode, state, actorLabel, authActor, pushToast, refreshCloudData]

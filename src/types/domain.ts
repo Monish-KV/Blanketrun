@@ -26,7 +26,8 @@ export type NavSection =
   | 'donations'
   | 'warmth_gap'
   | 'allocation'
-  | 'volunteers';
+  | 'volunteers'
+  | 'email_notifications';
 
 export type ItemType = 'blankets' | 'jackets' | 'warm_clothing' | 'sleeping_materials';
 
@@ -202,6 +203,28 @@ export interface AppNotification {
   targetSection?: NavSection;
 }
 
+export type EmailNotificationType =
+  | 'donation_registered'
+  | 'allocation_approved'
+  | 'volunteer_assigned'
+  | 'pickup_completed'
+  | 'delivery_completed';
+
+export interface EmailNotificationPreview {
+  id: string;
+  type: EmailNotificationType;
+  typeLabel: string;
+  recipientName: string;
+  recipientEmail: string;
+  subject: string;
+  body: string;
+  relatedEntityType: 'donation' | 'allocation' | 'pickup_task' | 'shelter';
+  relatedEntityId: string;
+  relatedEntityLabel: string;
+  timestamp: string;
+  deliveryStatus: 'Preview only — email not sent';
+}
+
 export interface AppState {
   shelters: Shelter[];
   donations: Donation[];
@@ -209,6 +232,7 @@ export interface AppState {
   pickupTasks: PickupTask[];
   activities: ActivityEvent[];
   notifications: AppNotification[];
+  emailNotifications?: EmailNotificationPreview[];
   users?: UserProfile[];
   activeRole: UserRole;
   currentVolunteerName: string;

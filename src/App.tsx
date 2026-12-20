@@ -8,6 +8,7 @@ import { DonationsView } from './views/DonationsView';
 import { WarmthGapView } from './views/WarmthGapView';
 import { AllocationView } from './views/AllocationView';
 import { VolunteerView } from './views/VolunteerView';
+import { EmailNotificationsView } from './views/EmailNotificationsView';
 
 function BlanketRunShell() {
   const {
@@ -59,6 +60,8 @@ function BlanketRunShell() {
         return <AllocationView />;
       case 'volunteers':
         return <VolunteerView />;
+      case 'email_notifications':
+        return <EmailNotificationsView />;
       default:
         return <DashboardView />;
     }

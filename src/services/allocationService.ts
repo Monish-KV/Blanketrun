@@ -8,6 +8,7 @@ import {
 } from '../types/domain';
 import { computeShelterShortages, generateId, ITEM_TYPE_LABELS } from '../utils/formatters';
 import { getAllocatedQuantityFromRecords } from './donationService';
+import { buildAllocationApprovedEmail } from './emailPreviewService';
 import { AuthActor, canApproveAllocations } from './rbac';
 
 function getDonationStatus(total: number, available: number): DonationStatus {
@@ -169,13 +170,17 @@ export function approveAllocation(
           {
             id: generateId('NTF'),
             timestamp: now,
-            title: `Pickup task ready: ${taskId}`,
-            description: `${qty} ${ITEM_TYPE_LABELS[donation.itemType].toLowerCase()} scheduled from ${donation.pickupDistrict} to ${shelter.name}.`,
+            title: `Allocation approved: ${allocationId}`,
+            description: `${qty} ${ITEM_TYPE_LABELS[donation.itemType].toLowerCase()} assigned to ${shelter.name} (task ${taskId}). Email preview saved.`,
             severity: 'info',
             read: false,
-            targetSection: 'volunteers',
+            targetSection: 'allocation',
           },
           ...state.notifications,
+        ],
+        emailNotifications: [
+          buildAllocationApprovedEmail(allocation, shelter, now),
+          ...(state.emailNotifications ?? []),
         ],
       },
     },

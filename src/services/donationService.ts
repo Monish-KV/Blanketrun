@@ -7,6 +7,7 @@ import {
   ServiceResult,
 } from '../types/domain';
 import { generateId, ITEM_TYPE_LABELS } from '../utils/formatters';
+import { buildDonationRegisteredEmail } from './emailPreviewService';
 import { AuthActor, canCreateDonation, canManageDonation } from './rbac';
 
 function deriveStatus(totalQuantity: number, availableQuantity: number): DonationStatus {
@@ -130,12 +131,16 @@ export function createDonation(
             id: generateId('NTF'),
             timestamp: now,
             title: `Donation registered: ${donation.id}`,
-            description: `${donation.totalQuantity} ${ITEM_TYPE_LABELS[donation.itemType].toLowerCase()} ready for allocation.`,
+            description: `${donation.totalQuantity} ${ITEM_TYPE_LABELS[donation.itemType].toLowerCase()} ready for allocation. Email preview saved.`,
             severity: 'info',
             read: false,
-            targetSection: 'allocation',
+            targetSection: 'donations',
           },
           ...state.notifications,
+        ],
+        emailNotifications: [
+          buildDonationRegisteredEmail(donation, now),
+          ...(state.emailNotifications ?? []),
         ],
       },
     },

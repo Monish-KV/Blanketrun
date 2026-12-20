@@ -26,9 +26,13 @@ export function loadAppState(): AppState {
       saveAppState(seed);
       return seed;
     }
+    const seed = createSeedState();
     return {
-      ...createSeedState(),
+      ...seed,
       ...parsed,
+      emailNotifications: Array.isArray(parsed.emailNotifications)
+        ? parsed.emailNotifications
+        : seed.emailNotifications,
     };
   } catch {
     const seed = createSeedState();

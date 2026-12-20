@@ -1,6 +1,11 @@
 import { AppState, PickupStatus, PickupTask, ServiceResult } from '../types/domain';
 import { generateId, ITEM_TYPE_LABELS, VOLUNTEER_PHONES } from '../utils/formatters';
 import {
+  buildDeliveryCompletedEmail,
+  buildPickupCompletedEmail,
+  buildVolunteerAssignedEmail,
+} from './emailPreviewService';
+import {
   AuthActor,
   canAssignVolunteers,
   canClaimTask,
@@ -87,6 +92,22 @@ export function claimPickupTask(
           },
           ...state.activities,
         ],
+        notifications: [
+          {
+            id: generateId('NTF'),
+            timestamp: now,
+            title: `Task claimed: ${updated.id}`,
+            description: `${cleanName} claimed ${updated.quantity} ${ITEM_TYPE_LABELS[updated.itemType].toLowerCase()} for ${updated.shelterName}. Email preview saved.`,
+            severity: 'info',
+            read: false,
+            targetSection: 'volunteers',
+          },
+          ...state.notifications,
+        ],
+        emailNotifications: [
+          buildVolunteerAssignedEmail(updated, 'claimed', now),
+          ...(state.emailNotifications ?? []),
+        ],
       },
     },
   };
@@ -151,6 +172,22 @@ export function assignVolunteerToTask(
             actor,
           },
           ...state.activities,
+        ],
+        notifications: [
+          {
+            id: generateId('NTF'),
+            timestamp: now,
+            title: `Volunteer assigned: ${updated.id}`,
+            description: `${cleanName} assigned to deliver ${updated.quantity} ${ITEM_TYPE_LABELS[updated.itemType].toLowerCase()} to ${updated.shelterName}. Email preview saved.`,
+            severity: 'info',
+            read: false,
+            targetSection: 'volunteers',
+          },
+          ...state.notifications,
+        ],
+        emailNotifications: [
+          buildVolunteerAssignedEmail(updated, 'assigned', now),
+          ...(state.emailNotifications ?? []),
         ],
       },
     },
@@ -227,6 +264,8 @@ export function updatePickupStatus(
     deliveredAt: nextStatus === 'Delivered' ? now : existing.deliveredAt,
   };
 
+  const shelter = state.shelters.find((s) => s.id === updated.shelterId);
+
   const notifications =
     nextStatus === 'Delivered'
       ? [
@@ -234,14 +273,40 @@ export function updatePickupStatus(
             id: generateId('NTF'),
             timestamp: now,
             title: `Delivery confirmed: ${updated.id}`,
-            description: `${updated.quantity} ${ITEM_TYPE_LABELS[updated.itemType].toLowerCase()} arrived at ${updated.shelterName}.`,
+            description: `${updated.quantity} ${ITEM_TYPE_LABELS[updated.itemType].toLowerCase()} arrived at ${updated.shelterName}. Email preview saved.`,
             severity: 'success' as const,
             read: false,
             targetSection: 'volunteers' as const,
           },
           ...state.notifications,
         ]
+      : nextStatus === 'Picked Up'
+      ? [
+          {
+            id: generateId('NTF'),
+            timestamp: now,
+            title: `Pickup completed: ${updated.id}`,
+            description: `${updated.assignedVolunteer ?? actor} picked up ${updated.quantity} ${ITEM_TYPE_LABELS[updated.itemType].toLowerCase()} for ${updated.shelterName}. Email preview saved.`,
+            severity: 'info' as const,
+            read: false,
+            targetSection: 'volunteers' as const,
+          },
+          ...state.notifications,
+        ]
       : state.notifications;
+
+  const emailNotifications =
+    nextStatus === 'Delivered'
+      ? [
+          buildDeliveryCompletedEmail(updated, shelter, now),
+          ...(state.emailNotifications ?? []),
+        ]
+      : nextStatus === 'Picked Up'
+      ? [
+          buildPickupCompletedEmail(updated, shelter, now),
+          ...(state.emailNotifications ?? []),
+        ]
+      : state.emailNotifications ?? [];
 
   return {
     ok: true,
@@ -263,6 +328,7 @@ export function updatePickupStatus(
           ...state.activities,
         ],
         notifications,
+        emailNotifications,
       },
     },
   };
