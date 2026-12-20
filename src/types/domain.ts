@@ -1,5 +1,25 @@
 export type UserRole = 'donor' | 'shelter_manager' | 'volunteer' | 'administrator';
 
+/**
+ * Roles permitted during self-service public registration.
+ * Privileged roles (administrator, shelter_manager) must be assigned by an administrator.
+ */
+export type SelfRegisterRole = 'donor' | 'volunteer';
+
+export type DataConnectionMode = 'aws' | 'demo';
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  assignedShelterId?: string;
+  phone?: string;
+  emailVerified: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type NavSection =
   | 'dashboard'
   | 'shelters'
@@ -29,6 +49,7 @@ export interface WeatherContext {
   advisory: 'Severe cold' | 'Cold advisory' | 'Frost risk' | 'Seasonable cold';
   sourceLabel: string;
   observedDate: string;
+  isSimulated?: boolean;
 }
 
 export interface Shelter {
@@ -46,6 +67,7 @@ export interface Shelter {
   contactName: string;
   contactPhone: string;
   contactEmail: string;
+  managerUserId?: string;
   lastUpdated: string;
   notes?: string;
   weather: WeatherContext;
@@ -56,6 +78,7 @@ export interface Donation {
   donorName: string;
   donorOrganization?: string;
   donorContact: string;
+  ownerUserId?: string;
   itemType: ItemType;
   totalQuantity: number;
   availableQuantity: number;
@@ -121,6 +144,8 @@ export interface AllocationRecord {
   id: string;
   approvedAt: string;
   approvedBy: string;
+  approvedByUserId?: string;
+  idempotencyKey?: string;
   shelterId: string;
   shelterName: string;
   donationId: string;
@@ -145,8 +170,10 @@ export interface PickupTask {
   shelterAddress: string;
   quantity: number;
   assignedVolunteer: string | null;
+  assignedVolunteerId?: string | null;
   volunteerPhone?: string;
   status: PickupStatus;
+  version?: number;
   createdAt: string;
   updatedAt: string;
   claimedAt?: string;
@@ -182,8 +209,10 @@ export interface AppState {
   pickupTasks: PickupTask[];
   activities: ActivityEvent[];
   notifications: AppNotification[];
+  users?: UserProfile[];
   activeRole: UserRole;
   currentVolunteerName: string;
+  currentUserId?: string | null;
   lastModified: string;
 }
 

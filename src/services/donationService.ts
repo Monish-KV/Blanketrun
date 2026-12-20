@@ -7,6 +7,7 @@ import {
   ServiceResult,
 } from '../types/domain';
 import { generateId, ITEM_TYPE_LABELS } from '../utils/formatters';
+import { AuthActor, canCreateDonation, canManageDonation } from './rbac';
 
 function deriveStatus(totalQuantity: number, availableQuantity: number): DonationStatus {
   if (availableQuantity <= 0) return 'allocated';
@@ -74,8 +75,13 @@ function validateDonationInput(input: DonationFormInput): string | null {
 export function createDonation(
   state: AppState,
   input: DonationFormInput,
-  actor: string
+  actor: string,
+  authActor?: AuthActor
 ): ServiceResult<{ state: AppState; donation: Donation }> {
+  if (authActor && !canCreateDonation(authActor.role)) {
+    return { ok: false, error: 'Only donors and administrators can register donations.' };
+  }
+
   const err = validateDonationInput(input);
   if (err) return { ok: false, error: err };
 
@@ -88,6 +94,7 @@ export function createDonation(
     donorName: input.donorName.trim(),
     donorOrganization: input.donorOrganization?.trim() || undefined,
     donorContact: input.donorContact.trim(),
+    ownerUserId: authActor?.userId ?? undefined,
     itemType: input.itemType,
     totalQuantity: total,
     availableQuantity: available,
@@ -139,10 +146,15 @@ export function updateDonation(
   state: AppState,
   donationId: string,
   input: DonationFormInput,
-  actor: string
+  actor: string,
+  authActor?: AuthActor
 ): ServiceResult<{ state: AppState; donation: Donation }> {
   const existing = state.donations.find((d) => d.id === donationId);
   if (!existing) return { ok: false, error: 'Donation record not found.' };
+
+  if (authActor && !canManageDonation(authActor, existing)) {
+    return { ok: false, error: 'You do not have permission to edit this donation.' };
+  }
 
   const err = validateDonationInput(input);
   if (err) return { ok: false, error: err };
@@ -224,10 +236,15 @@ export function updateDonationAvailableQuantity(
   state: AppState,
   donationId: string,
   newAvailable: number,
-  actor: string
+  actor: string,
+  authActor?: AuthActor
 ): ServiceResult<{ state: AppState; donation: Donation }> {
   const existing = state.donations.find((d) => d.id === donationId);
   if (!existing) return { ok: false, error: 'Donation record not found.' };
+
+  if (authActor && !canManageDonation(authActor, existing)) {
+    return { ok: false, error: 'You do not have permission to adjust quantities for this donation.' };
+  }
 
   if (!isNonNegativeInteger(newAvailable)) {
     return {
@@ -286,10 +303,15 @@ export function updateDonationAvailableQuantity(
 export function deleteDonation(
   state: AppState,
   donationId: string,
-  actor: string
+  actor: string,
+  authActor?: AuthActor
 ): ServiceResult<AppState> {
   const existing = state.donations.find((d) => d.id === donationId);
   if (!existing) return { ok: false, error: 'Donation record not found.' };
+
+  if (authActor && !canManageDonation(authActor, existing)) {
+    return { ok: false, error: 'You do not have permission to delete this donation.' };
+  }
 
   const activeTask = state.pickupTasks.find(
     (t) => t.donationId === donationId && t.status !== 'Delivered'
@@ -298,6 +320,14 @@ export function deleteDonation(
     return {
       ok: false,
       error: `Cannot delete ${existing.id} while pickup task ${activeTask.id} is still active.`,
+    };
+  }
+
+  const allocatedCount = getAllocatedQuantityFromRecords(state.allocations, existing.id);
+  if (allocatedCount > 0) {
+    return {
+      ok: false,
+      error: `Cannot delete ${existing.id} because ${allocatedCount} allocated unit(s) are preserved in allocation history.`,
     };
   }
 

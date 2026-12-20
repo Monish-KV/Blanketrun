@@ -8,6 +8,7 @@ import {
 } from '../types/domain';
 import { computeShelterShortages, generateId, ITEM_TYPE_LABELS } from '../utils/formatters';
 import { getAllocatedQuantityFromRecords } from './donationService';
+import { AuthActor, canApproveAllocations } from './rbac';
 
 function getDonationStatus(total: number, available: number): DonationStatus {
   if (available <= 0) return 'allocated';
@@ -19,8 +20,24 @@ export function approveAllocation(
   state: AppState,
   recommendation: AllocationRecommendation,
   requestedQuantity: number,
-  approvedBy: string
+  approvedBy: string,
+  authActor?: AuthActor,
+  idempotencyKey?: string
 ): ServiceResult<{ state: AppState; allocation: AllocationRecord; task: PickupTask }> {
+  if (authActor && !canApproveAllocations(authActor.role)) {
+    return { ok: false, error: 'Only administrators can approve allocations.' };
+  }
+
+  if (idempotencyKey) {
+    const duplicate = state.allocations.find((a) => a.idempotencyKey === idempotencyKey);
+    if (duplicate) {
+      return {
+        ok: false,
+        error: `Duplicate allocation request blocked (already recorded as ${duplicate.id}).`,
+      };
+    }
+  }
+
   const donation = state.donations.find((d) => d.id === recommendation.donationId);
   const shelter = state.shelters.find((s) => s.id === recommendation.shelterId);
 
@@ -65,6 +82,8 @@ export function approveAllocation(
     id: allocationId,
     approvedAt: now,
     approvedBy,
+    approvedByUserId: authActor?.userId ?? undefined,
+    idempotencyKey: idempotencyKey ?? undefined,
     shelterId: shelter.id,
     shelterName: shelter.name,
     donationId: donation.id,
@@ -89,7 +108,9 @@ export function approveAllocation(
     shelterAddress: shelter.address,
     quantity: qty,
     assignedVolunteer: null,
+    assignedVolunteerId: null,
     status: 'Available',
+    version: 1,
     createdAt: now,
     updatedAt: now,
     allocationId,
@@ -164,8 +185,12 @@ export function approveAllocation(
 export function approveBatchAllocations(
   state: AppState,
   items: Array<{ recommendation: AllocationRecommendation; quantity: number }>,
-  approvedBy: string
+  approvedBy: string,
+  authActor?: AuthActor
 ): ServiceResult<{ state: AppState; count: number; totalUnits: number }> {
+  if (authActor && !canApproveAllocations(authActor.role)) {
+    return { ok: false, error: 'Only administrators can approve allocations.' };
+  }
   if (items.length === 0) {
     return { ok: false, error: 'No allocations selected to approve.' };
   }
@@ -186,7 +211,8 @@ export function approveBatchAllocations(
       currentState,
       item.recommendation,
       item.quantity,
-      approvedBy
+      approvedBy,
+      authActor
     );
     if (!result.ok || !result.data) {
       return {

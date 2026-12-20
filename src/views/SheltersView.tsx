@@ -12,6 +12,11 @@ import { StatusTag } from '../components/ui/StatusTag';
 import { Modal } from '../components/ui/Modal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmptyState } from '../components/ui/EmptyState';
+import {
+  canCreateShelter,
+  canDeleteShelter,
+  canManageShelter,
+} from '../services/rbac';
 
 const EMPTY_FORM: ShelterFormInput = {
   name: '',
@@ -28,9 +33,9 @@ const EMPTY_FORM: ShelterFormInput = {
   contactPhone: '',
   contactEmail: '',
   notes: '',
-  overnightLowC: -4,
-  windChillC: -8,
-  weatherCondition: 'Cold & breezy',
+  overnightLowC: 4,
+  windChillC: 1,
+  weatherCondition: 'Cold & hazy',
 };
 
 const INPUT_CLASS =
@@ -40,6 +45,8 @@ const LABEL_CLASS = 'block text-xs font-medium text-[#526071] mb-1';
 export function SheltersView() {
   const {
     state,
+    connectionMode,
+    authActor,
     warmthGaps,
     addShelter,
     editShelter,
@@ -49,8 +56,10 @@ export function SheltersView() {
     setSelectedShelterId,
   } = useApp();
 
-  const canManage =
-    state.activeRole === 'administrator' || state.activeRole === 'shelter_manager';
+  const canCreate = canCreateShelter(authActor.role);
+  const canDelete = canDeleteShelter(authActor.role);
+  const canManageAny =
+    authActor.role === 'administrator' || authActor.role === 'shelter_manager';
 
   const [search, setSearch] = useState('');
   const [urgencyFilter, setUrgencyFilter] = useState<'all' | UrgencyLevel>('all');
@@ -159,10 +168,23 @@ export function SheltersView() {
     setInvError(null);
   };
 
+  const isNonNegInt = (n: number) => Number.isFinite(n) && Number.isInteger(n) && n >= 0;
+
   const handleSaveForm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim() || !form.district.trim() || !form.address.trim()) {
       setFormError('Name, district, and street address are required.');
+      return;
+    }
+    if (
+      !isNonNegInt(form.totalResidents) ||
+      !isNonNegInt(form.residentsRequiringProtection) ||
+      !isNonNegInt(form.usableBlankets) ||
+      !isNonNegInt(form.usableJackets) ||
+      !isNonNegInt(form.requestedBlankets) ||
+      !isNonNegInt(form.requestedJackets)
+    ) {
+      setFormError('Resident, inventory, and requested counts must be non-negative whole numbers.');
       return;
     }
     if (form.residentsRequiringProtection > form.totalResidents) {
@@ -181,6 +203,16 @@ export function SheltersView() {
   const handleSaveInventory = (e: React.FormEvent) => {
     e.preventDefault();
     if (!inventoryShelter) return;
+    if (
+      !isNonNegInt(invForm.usableBlankets) ||
+      !isNonNegInt(invForm.usableJackets) ||
+      !isNonNegInt(invForm.requestedBlankets) ||
+      !isNonNegInt(invForm.requestedJackets) ||
+      !isNonNegInt(invForm.residentsRequiringProtection)
+    ) {
+      setInvError('All inventory and resident counts must be non-negative whole numbers.');
+      return;
+    }
     if (invForm.residentsRequiringProtection > inventoryShelter.totalResidents) {
       setInvError(
         `At-risk residents cannot exceed total residents (${inventoryShelter.totalResidents}).`
@@ -251,7 +283,7 @@ export function SheltersView() {
           <span className="text-xs text-[#64748B] tabular-nums whitespace-nowrap">
             {filteredShelters.length} shelters · {totalShortageAll} units short
           </span>
-          {canManage && (
+          {canCreate && (
             <button
               type="button"
               onClick={openAddModal}
@@ -264,9 +296,15 @@ export function SheltersView() {
         </div>
       </div>
 
-      {!canManage && (
+      {!canManageAny && (
         <div className="bg-white border border-[#E2E8F0] rounded-lg px-4 py-2.5 text-xs text-[#526071]">
-          Read-only view for your current demo role. Switch to <span className="font-medium text-[#101C2C]">Shelter Manager</span> or <span className="font-medium text-[#101C2C]">Administrator</span> to add shelters or update inventory.
+          {connectionMode === 'demo' ? (
+            <>
+              Read-only view for your current demo role. Switch to <span className="font-medium text-[#101C2C]">Shelter Manager</span> (assigned to SHL-101) or <span className="font-medium text-[#101C2C]">Administrator</span> to manage shelters.
+            </>
+          ) : (
+            <>Read-only view. Shelter management is restricted to assigned Shelter Managers and Administrators.</>
+          )}
         </div>
       )}
 
@@ -356,7 +394,7 @@ export function SheltersView() {
                           >
                             View
                           </button>
-                          {canManage && (
+                          {canManageShelter(authActor, shelter) && (
                             <>
                               <button
                                 type="button"
@@ -372,14 +410,16 @@ export function SheltersView() {
                               >
                                 Edit
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeleteTarget(shelter)}
-                                className="text-[#DC2626] hover:underline"
-                              >
-                                Delete
-                              </button>
                             </>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(shelter)}
+                              className="text-[#DC2626] hover:underline"
+                            >
+                              Delete
+                            </button>
                           )}
                         </div>
                       </td>
@@ -478,6 +518,7 @@ export function SheltersView() {
                 id="sh-total"
                 type="number"
                 min={0}
+                step={1}
                 required
                 className={`${INPUT_CLASS} font-mono tabular-nums`}
                 value={form.totalResidents}
@@ -490,6 +531,7 @@ export function SheltersView() {
                 id="sh-risk"
                 type="number"
                 min={0}
+                step={1}
                 required
                 className={`${INPUT_CLASS} font-mono tabular-nums`}
                 value={form.residentsRequiringProtection}
@@ -504,6 +546,7 @@ export function SheltersView() {
                 id="sh-ub"
                 type="number"
                 min={0}
+                step={1}
                 required
                 className={`${INPUT_CLASS} font-mono tabular-nums`}
                 value={form.usableBlankets}
@@ -516,6 +559,7 @@ export function SheltersView() {
                 id="sh-rb"
                 type="number"
                 min={0}
+                step={1}
                 required
                 className={`${INPUT_CLASS} font-mono tabular-nums`}
                 value={form.requestedBlankets}
@@ -528,6 +572,7 @@ export function SheltersView() {
                 id="sh-uj"
                 type="number"
                 min={0}
+                step={1}
                 required
                 className={`${INPUT_CLASS} font-mono tabular-nums`}
                 value={form.usableJackets}
@@ -540,6 +585,7 @@ export function SheltersView() {
                 id="sh-rj"
                 type="number"
                 min={0}
+                step={1}
                 required
                 className={`${INPUT_CLASS} font-mono tabular-nums`}
                 value={form.requestedJackets}
@@ -583,7 +629,7 @@ export function SheltersView() {
                 id="sh-low"
                 type="number"
                 className={`${INPUT_CLASS} font-mono tabular-nums`}
-                value={form.overnightLowC ?? -4}
+                value={form.overnightLowC ?? 4}
                 onChange={(e) => setForm({ ...form, overnightLowC: Number(e.target.value) })}
               />
             </div>
@@ -593,7 +639,7 @@ export function SheltersView() {
                 id="sh-wc"
                 type="number"
                 className={`${INPUT_CLASS} font-mono tabular-nums`}
-                value={form.windChillC ?? -8}
+                value={form.windChillC ?? 1}
                 onChange={(e) => setForm({ ...form, windChillC: Number(e.target.value) })}
               />
             </div>
@@ -651,6 +697,7 @@ export function SheltersView() {
                   id="inv-ub"
                   type="number"
                   min={0}
+                  step={1}
                   required
                   className={`${INPUT_CLASS} font-mono tabular-nums`}
                   value={invForm.usableBlankets}
@@ -665,6 +712,7 @@ export function SheltersView() {
                   id="inv-rb"
                   type="number"
                   min={0}
+                  step={1}
                   required
                   className={`${INPUT_CLASS} font-mono tabular-nums`}
                   value={invForm.requestedBlankets}
@@ -679,6 +727,7 @@ export function SheltersView() {
                   id="inv-uj"
                   type="number"
                   min={0}
+                  step={1}
                   required
                   className={`${INPUT_CLASS} font-mono tabular-nums`}
                   value={invForm.usableJackets}
@@ -693,6 +742,7 @@ export function SheltersView() {
                   id="inv-rj"
                   type="number"
                   min={0}
+                  step={1}
                   required
                   className={`${INPUT_CLASS} font-mono tabular-nums`}
                   value={invForm.requestedJackets}
@@ -710,6 +760,7 @@ export function SheltersView() {
                   type="number"
                   min={0}
                   max={inventoryShelter.totalResidents}
+                  step={1}
                   required
                   className={`${INPUT_CLASS} font-mono tabular-nums`}
                   value={invForm.residentsRequiringProtection}
@@ -766,7 +817,7 @@ export function SheltersView() {
         maxWidthClass="max-w-xl"
         footer={
           <div className="flex items-center justify-between w-full gap-3">
-            {canManage && viewingShelter ? (
+            {viewingShelter && canManageShelter(authActor, viewingShelter) ? (
               <button
                 type="button"
                 onClick={() => {

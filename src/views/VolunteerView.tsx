@@ -12,6 +12,11 @@ import { StatusTag } from '../components/ui/StatusTag';
 import { Modal } from '../components/ui/Modal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmptyState } from '../components/ui/EmptyState';
+import {
+  canAssignVolunteers,
+  canClaimTask,
+  canUpdateTaskStatus,
+} from '../services/rbac';
 
 type TaskFilter = 'all' | 'pending' | 'completed' | PickupStatus;
 
@@ -31,15 +36,18 @@ function statusTagForTask(status: PickupStatus) {
 export function VolunteerView() {
   const {
     state,
+    connectionMode,
+    authActor,
     setCurrentVolunteerName,
     claimTask,
     assignVolunteer,
     changeTaskStatus,
   } = useApp();
 
-  const isAdmin = state.activeRole === 'administrator';
-  const isVolunteer = state.activeRole === 'volunteer';
-  const canClaimOrUpdate = isAdmin || isVolunteer;
+  const isDemo = connectionMode === 'demo';
+  const isAdmin = canAssignVolunteers(authActor.role);
+  const canClaim = canClaimTask(authActor.role);
+  const isVolunteer = authActor.role === 'volunteer';
 
   const [filter, setFilter] = useState<TaskFilter>('all');
   const [search, setSearch] = useState('');
@@ -107,7 +115,7 @@ export function VolunteerView() {
     if (!assignModalTask) return;
     const ok =
       assignModalTask.status === 'Available' && isVolunteer && !isAdmin
-        ? claimTask(assignModalTask.id, volunteerInput, phoneInput)
+        ? claimTask(assignModalTask.id, volunteerInput, phoneInput, assignModalTask.version)
         : assignVolunteer(assignModalTask.id, volunteerInput, phoneInput);
     if (ok) setAssignModalTask(null);
   };
@@ -145,11 +153,13 @@ export function VolunteerView() {
         <div className="flex items-start gap-2.5 text-xs text-[#526071] max-w-3xl">
           <Info className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
           <p className="leading-relaxed">
-            Duplicate claims are prevented within local prototype state. When integrated with AWS, concurrent multi-volunteer claiming should use atomic DynamoDB conditional writes so only one volunteer can claim a task across devices.
+            {isDemo
+              ? 'Demo Mode prevents duplicate claims in local browser state. The included AWS Amplify Lambda uses atomic DynamoDB conditional updates to block concurrent multi-device claims once deployed.'
+              : 'Task claims execute via AWS Lambda with atomic DynamoDB conditional writes so only one volunteer can claim a task across devices.'}
           </p>
         </div>
 
-        {(isVolunteer || isAdmin) && (
+        {isDemo && (isVolunteer || isAdmin) && (
           <div className="flex items-center gap-2 shrink-0">
             <label
               htmlFor="active-volunteer-select"
@@ -280,10 +290,17 @@ export function VolunteerView() {
                     <td className="py-3 px-3">{statusTagForTask(task.status)}</td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-2.5 text-xs font-medium">
-                        {canClaimOrUpdate && task.status === 'Available' && (
+                        {canClaim && task.status === 'Available' && (
                           <button
                             type="button"
-                            onClick={() => claimTask(task.id, state.currentVolunteerName)}
+                            onClick={() =>
+                              claimTask(
+                                task.id,
+                                authActor.name,
+                                undefined,
+                                task.version
+                              )
+                            }
                             className="px-2.5 py-1 text-xs font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded transition-colors"
                           >
                             Claim
@@ -298,7 +315,7 @@ export function VolunteerView() {
                             {task.assignedVolunteer ? 'Reassign' : 'Assign'}
                           </button>
                         )}
-                        {canClaimOrUpdate && task.status === 'Claimed' && (
+                        {canUpdateTaskStatus(authActor, task) && task.status === 'Claimed' && (
                           <>
                             <button
                               type="button"
@@ -316,7 +333,7 @@ export function VolunteerView() {
                             </button>
                           </>
                         )}
-                        {canClaimOrUpdate && task.status === 'Picked Up' && (
+                        {canUpdateTaskStatus(authActor, task) && task.status === 'Picked Up' && (
                           <button
                             type="button"
                             onClick={() => changeTaskStatus(task.id, 'Delivered')}
@@ -399,7 +416,7 @@ export function VolunteerView() {
               id="vol-phone"
               value={phoneInput}
               onChange={(e) => setPhoneInput(e.target.value)}
-              placeholder="+1 (312) 555-0199"
+              placeholder="+91 98100 00199"
               className="w-full px-3 py-2 text-sm text-[#101C2C] bg-white border border-[#CBD5E1] rounded-md"
             />
           </div>

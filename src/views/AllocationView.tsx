@@ -12,18 +12,23 @@ import { StatusTag } from '../components/ui/StatusTag';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmptyState } from '../components/ui/EmptyState';
 
+import { canApproveAllocations } from '../services/rbac';
+
 export function AllocationView() {
   const {
     state,
+    connectionMode,
+    authActor,
     allocationPlan,
     approveOneAllocation,
     approveAllAllocations,
     setActiveSection,
+    pushToast,
   } = useApp();
 
-  const isAdmin = state.activeRole === 'administrator';
+  const isAdmin = canApproveAllocations(authActor.role);
   const [itemFilter, setItemFilter] = useState<'all' | ItemType>('all');
-  const [customQuantities, setCustomQuantities] = useState<Record<string, number>>({});
+  const [customQuantities, setCustomQuantities] = useState<Record<string, string>>({});
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
 
   const visibleRecommendations = useMemo(() => {
@@ -32,13 +37,40 @@ export function AllocationView() {
     );
   }, [allocationPlan.recommendations, itemFilter]);
 
-  const getEffectiveQty = (rec: AllocationRecommendation): number => {
-    const custom = customQuantities[rec.id];
-    const raw = custom !== undefined ? custom : rec.recommendedQuantity;
+  const validateQty = (
+    rec: AllocationRecommendation
+  ): { qty: number; error: string | null } => {
+    const rawStr = customQuantities[rec.id];
     const maxAllowed = Math.min(rec.donationAvailableBefore, rec.shelterShortageBefore);
-    if (!Number.isFinite(raw)) return rec.recommendedQuantity;
-    return Math.max(1, Math.min(maxAllowed, Math.round(raw)));
+    if (rawStr === undefined) {
+      return { qty: rec.recommendedQuantity, error: null };
+    }
+    const trimmed = rawStr.trim();
+    if (trimmed === '') {
+      return { qty: 0, error: 'Enter a whole number.' };
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+      return { qty: parsed, error: 'Quantity must be a whole number.' };
+    }
+    if (parsed < 1) {
+      return { qty: parsed, error: 'Quantity must be at least 1.' };
+    }
+    if (parsed > maxAllowed) {
+      return { qty: parsed, error: `Maximum allowed is ${maxAllowed}.` };
+    }
+    return { qty: parsed, error: null };
   };
+
+  const getEffectiveQty = (rec: AllocationRecommendation): number => {
+    const { qty, error } = validateQty(rec);
+    return error ? rec.recommendedQuantity : qty;
+  };
+
+  const hasInvalidCustomQty = useMemo(
+    () => visibleRecommendations.some((rec) => validateQty(rec).error !== null),
+    [visibleRecommendations, customQuantities]
+  );
 
   const totalSelectedUnits = useMemo(
     () => visibleRecommendations.reduce((sum, rec) => sum + getEffectiveQty(rec), 0),
@@ -46,7 +78,11 @@ export function AllocationView() {
   );
 
   const handleSingleApprove = (rec: AllocationRecommendation) => {
-    const qty = getEffectiveQty(rec);
+    const { qty, error } = validateQty(rec);
+    if (error) {
+      pushToast('error', 'Invalid quantity', error);
+      return;
+    }
     const ok = approveOneAllocation(rec, qty);
     if (ok) {
       setCustomQuantities((prev) => {
@@ -58,9 +94,17 @@ export function AllocationView() {
   };
 
   const handleBatchApprove = () => {
+    for (const rec of visibleRecommendations) {
+      const { error } = validateQty(rec);
+      if (error) {
+        pushToast('error', 'Batch approval blocked', `${rec.shelterName}: ${error}`);
+        setBatchConfirmOpen(false);
+        return;
+      }
+    }
     const items = visibleRecommendations.map((rec) => ({
       recommendation: rec,
-      quantity: getEffectiveQty(rec),
+      quantity: validateQty(rec).qty,
     }));
     const ok = approveAllAllocations(items);
     if (ok) {
@@ -103,7 +147,9 @@ export function AllocationView() {
         </p>
         {!isAdmin && (
           <span className="font-medium text-[#101C2C] whitespace-nowrap shrink-0">
-            Switch to Administrator role to approve
+            {connectionMode === 'demo'
+              ? 'Switch to Administrator demo role to approve'
+              : 'Administrator role required to approve'}
           </span>
         )}
       </div>
@@ -135,8 +181,9 @@ export function AllocationView() {
             {isAdmin && visibleRecommendations.length > 0 && (
               <button
                 type="button"
+                disabled={hasInvalidCustomQty}
                 onClick={() => setBatchConfirmOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-md transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-[#93C5FD] disabled:cursor-not-allowed rounded-md transition-colors whitespace-nowrap shrink-0"
               >
                 <Check className="w-3.5 h-3.5" />
                 Approve plan ({totalSelectedUnits} units)
@@ -184,8 +231,12 @@ export function AllocationView() {
                     rec.donationAvailableBefore,
                     rec.shelterShortageBefore
                   );
-                  const qty = getEffectiveQty(rec);
-                  const remainingAfter = rec.shelterShortageBefore - qty;
+                  const qtyCheck = validateQty(rec);
+                  const displayQty =
+                    customQuantities[rec.id] !== undefined
+                      ? customQuantities[rec.id]
+                      : String(rec.recommendedQuantity);
+                  const remainingAfter = rec.shelterShortageBefore - (qtyCheck.error ? 0 : qtyCheck.qty);
 
                   return (
                     <tr key={rec.id} className="hover:bg-[#F8FAFC] transition-colors align-top">
@@ -232,24 +283,34 @@ export function AllocationView() {
                               aria-label={`Quantity for ${rec.shelterName} from ${rec.donationId}`}
                               min={1}
                               max={maxAllowed}
-                              value={qty}
+                              step={1}
+                              value={displayQty}
                               onChange={(e) => {
-                                const parsed = Number(e.target.value);
                                 setCustomQuantities((prev) => ({
                                   ...prev,
-                                  [rec.id]: parsed,
+                                  [rec.id]: e.target.value,
                                 }));
                               }}
-                              className="w-16 px-2 py-1 text-right font-mono text-xs font-semibold text-[#101C2C] bg-white border border-[#CBD5E1] rounded tabular-nums"
+                              className={`w-16 px-2 py-1 text-right font-mono text-xs font-semibold text-[#101C2C] bg-white border rounded tabular-nums ${
+                                qtyCheck.error ? 'border-[#DC2626]' : 'border-[#CBD5E1]'
+                              }`}
                             />
-                            <span className="text-[11px] text-[#64748B] tabular-nums">
-                              Left: {remainingAfter}
-                            </span>
+                            {qtyCheck.error ? (
+                              <span className="text-[11px] text-[#DC2626] max-w-[140px] whitespace-normal text-right leading-tight">
+                                {qtyCheck.error}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-[#64748B] tabular-nums">
+                                Left: {remainingAfter}
+                              </span>
+                            )}
                           </div>
                         ) : (
                           <div className="font-mono text-xs tabular-nums">
-                            <span className="font-semibold text-[#101C2C]">{qty}</span>
-                            <p className="text-[11px] text-[#64748B]">Left: {remainingAfter}</p>
+                            <span className="font-semibold text-[#101C2C]">{rec.recommendedQuantity}</span>
+                            <p className="text-[11px] text-[#64748B]">
+                              Left: {rec.shelterShortageBefore - rec.recommendedQuantity}
+                            </p>
                           </div>
                         )}
                       </td>
@@ -260,8 +321,9 @@ export function AllocationView() {
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <button
                             type="button"
+                            disabled={Boolean(qtyCheck.error)}
                             onClick={() => handleSingleApprove(rec)}
-                            className="px-3 py-1.5 text-xs font-medium text-[#2563EB] bg-white border border-[#BFDBFE] rounded-md hover:bg-[#EFF6FF] transition-colors"
+                            className="px-3 py-1.5 text-xs font-medium text-[#2563EB] bg-white border border-[#BFDBFE] rounded-md hover:bg-[#EFF6FF] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                           >
                             Approve
                           </button>

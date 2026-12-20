@@ -23,6 +23,7 @@ import {
   getDonationAllocatedQuantity,
   getMaxAvailableQuantity,
 } from '../services/donationService';
+import { canCreateDonation, canManageDonation } from '../services/rbac';
 
 const EMPTY_DONATION: DonationFormInput = {
   donorName: '',
@@ -49,14 +50,15 @@ function statusTagForDonation(status: DonationStatus) {
 export function DonationsView() {
   const {
     state,
+    connectionMode,
+    authActor,
     addDonation,
     editDonation,
     adjustDonationAvailable,
     removeDonation,
   } = useApp();
 
-  const canManage =
-    state.activeRole === 'administrator' || state.activeRole === 'donor';
+  const canCreate = canCreateDonation(authActor.role);
 
   const [search, setSearch] = useState('');
   const [itemFilter, setItemFilter] = useState<'all' | ItemType>('all');
@@ -256,7 +258,7 @@ export function DonationsView() {
           <span className="text-xs text-[#64748B] tabular-nums whitespace-nowrap">
             {filteredDonations.length} donations · {totalAvailableUnits} available
           </span>
-          {canManage && (
+          {canCreate && (
             <button
               type="button"
               onClick={openRegister}
@@ -269,9 +271,15 @@ export function DonationsView() {
         </div>
       </div>
 
-      {!canManage && (
+      {!canCreate && (
         <div className="bg-white border border-[#E2E8F0] rounded-lg px-4 py-2.5 text-xs text-[#526071]">
-          Read-only view for your current demo role. Switch to <span className="font-medium text-[#101C2C]">Donor</span> or <span className="font-medium text-[#101C2C]">Administrator</span> to register or edit donations.
+          {connectionMode === 'demo' ? (
+            <>
+              Read-only view for your current demo role. Switch to <span className="font-medium text-[#101C2C]">Donor</span> (owns DON-401 & DON-404) or <span className="font-medium text-[#101C2C]">Administrator</span> to register or edit donations.
+            </>
+          ) : (
+            <>Read-only view. Only Donors and Administrators can register or edit donations.</>
+          )}
         </div>
       )}
 
@@ -345,7 +353,7 @@ export function DonationsView() {
                         >
                           History
                         </button>
-                        {canManage && (
+                        {canManageDonation(authActor, donation) && (
                           <>
                             <button
                               type="button"
@@ -713,7 +721,7 @@ export function DonationsView() {
           setDeleteTarget(null);
         }}
         title={`Delete donation ${deleteTarget?.id ?? ''}?`}
-        description="This permanently removes the donation record from your local workspace. Donations with active pickup tasks cannot be deleted."
+        description="This permanently removes the donation record. Donations with active pickup tasks or recorded allocations cannot be deleted."
         confirmLabel="Delete donation"
         destructive
       />

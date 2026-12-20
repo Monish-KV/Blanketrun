@@ -1,5 +1,11 @@
 import { AppState, PickupStatus, PickupTask, ServiceResult } from '../types/domain';
 import { generateId, ITEM_TYPE_LABELS, VOLUNTEER_PHONES } from '../utils/formatters';
+import {
+  AuthActor,
+  canAssignVolunteers,
+  canClaimTask,
+  canUpdateTaskStatus,
+} from './rbac';
 
 const VALID_TRANSITIONS: Record<PickupStatus, PickupStatus[]> = {
   Available: ['Claimed'],
@@ -9,24 +15,41 @@ const VALID_TRANSITIONS: Record<PickupStatus, PickupStatus[]> = {
 };
 
 /**
- * Prototype-state volunteer coordination service.
- * Note: Duplicate-claim prevention here guards against local client state races.
- * When migrating to AWS, enforce atomic conditional writes in DynamoDB
- * (ConditionExpression: attribute_not_exists(assignedVolunteer) AND #status = :avail).
+ * Local-state volunteer coordination service mirroring the Amplify Lambda logic.
+ * For concurrent multi-user safety in AWS, the production handler in
+ * amplify/functions/claim-pickup/handler.ts executes an atomic DynamoDB
+ * UpdateCommand with ConditionExpression: #status = :avail AND attribute_not_exists(assignedVolunteerId).
  */
 export function claimPickupTask(
   state: AppState,
   taskId: string,
   volunteerName: string,
-  phone?: string
+  phone?: string,
+  authActor?: AuthActor,
+  expectedVersion?: number
 ): ServiceResult<{ state: AppState; task: PickupTask }> {
+  if (authActor && !canClaimTask(authActor.role)) {
+    return { ok: false, error: 'Only volunteers and administrators can claim pickup tasks.' };
+  }
+
   const cleanName = volunteerName.trim();
   if (!cleanName) return { ok: false, error: 'Volunteer name is required to claim a task.' };
 
   const existing = state.pickupTasks.find((t) => t.id === taskId);
   if (!existing) return { ok: false, error: 'Pickup task not found.' };
 
-  if (existing.status !== 'Available' || existing.assignedVolunteer) {
+  if (
+    expectedVersion !== undefined &&
+    existing.version !== undefined &&
+    existing.version !== expectedVersion
+  ) {
+    return {
+      ok: false,
+      error: `Task ${existing.id} was updated by another user. Refresh and try again.`,
+    };
+  }
+
+  if (existing.status !== 'Available' || existing.assignedVolunteer || existing.assignedVolunteerId) {
     return {
       ok: false,
       error: `Task ${existing.id} has already been claimed by ${existing.assignedVolunteer ?? 'another volunteer'}.`,
@@ -38,7 +61,9 @@ export function claimPickupTask(
     ...existing,
     status: 'Claimed',
     assignedVolunteer: cleanName,
-    volunteerPhone: phone?.trim() || VOLUNTEER_PHONES[cleanName] || '+1 (312) 555-0100',
+    assignedVolunteerId: authActor?.userId ?? null,
+    volunteerPhone: phone?.trim() || VOLUNTEER_PHONES[cleanName] || '+91 98100 00100',
+    version: (existing.version ?? 1) + 1,
     claimedAt: now,
     updatedAt: now,
   };
@@ -72,8 +97,14 @@ export function assignVolunteerToTask(
   taskId: string,
   volunteerName: string,
   actor: string,
-  phone?: string
+  phone?: string,
+  authActor?: AuthActor,
+  volunteerUserId?: string | null
 ): ServiceResult<{ state: AppState; task: PickupTask }> {
+  if (authActor && !canAssignVolunteers(authActor.role)) {
+    return { ok: false, error: 'Only administrators can assign or reassign volunteers.' };
+  }
+
   const cleanName = volunteerName.trim();
   if (!cleanName) return { ok: false, error: 'Volunteer name is required.' };
 
@@ -90,8 +121,14 @@ export function assignVolunteerToTask(
   const updated: PickupTask = {
     ...existing,
     assignedVolunteer: cleanName,
-    volunteerPhone: phone?.trim() || VOLUNTEER_PHONES[cleanName] || existing.volunteerPhone || '+1 (312) 555-0100',
+    assignedVolunteerId: volunteerUserId ?? existing.assignedVolunteerId ?? null,
+    volunteerPhone:
+      phone?.trim() ||
+      VOLUNTEER_PHONES[cleanName] ||
+      existing.volunteerPhone ||
+      '+91 98100 00100',
     status: nextStatus,
+    version: (existing.version ?? 1) + 1,
     claimedAt: existing.claimedAt ?? now,
     updatedAt: now,
   };
@@ -124,10 +161,18 @@ export function updatePickupStatus(
   state: AppState,
   taskId: string,
   nextStatus: PickupStatus,
-  actor: string
+  actor: string,
+  authActor?: AuthActor
 ): ServiceResult<{ state: AppState; task: PickupTask }> {
   const existing = state.pickupTasks.find((t) => t.id === taskId);
   if (!existing) return { ok: false, error: 'Pickup task not found.' };
+
+  if (authActor && !canUpdateTaskStatus(authActor, existing)) {
+    return {
+      ok: false,
+      error: 'Only the assigned volunteer or an administrator can update this task.',
+    };
+  }
 
   if (!VALID_TRANSITIONS[existing.status].includes(nextStatus)) {
     return {
@@ -142,8 +187,10 @@ export function updatePickupStatus(
       ...existing,
       status: 'Available',
       assignedVolunteer: null,
+      assignedVolunteerId: null,
       volunteerPhone: undefined,
       claimedAt: undefined,
+      version: (existing.version ?? 1) + 1,
       updatedAt: now,
     };
     return {
@@ -174,6 +221,7 @@ export function updatePickupStatus(
   const updated: PickupTask = {
     ...existing,
     status: nextStatus,
+    version: (existing.version ?? 1) + 1,
     updatedAt: now,
     pickedUpAt: nextStatus === 'Picked Up' ? now : existing.pickedUpAt,
     deliveredAt: nextStatus === 'Delivered' ? now : existing.deliveredAt,

@@ -1,6 +1,11 @@
 import { buildSimulatedWeather } from '../data/seedData';
 import { AppState, ServiceResult, Shelter, ShelterFormInput } from '../types/domain';
 import { generateId } from '../utils/formatters';
+import { AuthActor, canCreateShelter, canDeleteShelter, canManageShelter } from './rbac';
+
+function isNonNegativeInteger(value: number): boolean {
+  return Number.isFinite(value) && Number.isInteger(value) && value >= 0;
+}
 
 function validateShelterInput(input: ShelterFormInput): string | null {
   if (!input.name.trim()) return 'Shelter name is required.';
@@ -8,25 +13,31 @@ function validateShelterInput(input: ShelterFormInput): string | null {
   if (!input.address.trim()) return 'Street address is required.';
   if (!input.contactName.trim()) return 'Contact name is required.';
   if (!input.contactPhone.trim()) return 'Contact phone is required.';
-  if (!input.contactEmail.trim() || !input.contactEmail.includes('@')) {
+  if (!input.contactEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.contactEmail.trim())) {
     return 'A valid contact email is required.';
   }
-  if (input.totalResidents < 0 || !Number.isFinite(input.totalResidents)) {
-    return 'Total residents must be 0 or greater.';
+  if (!isNonNegativeInteger(input.totalResidents)) {
+    return 'Total residents must be a non-negative whole number.';
   }
-  if (input.residentsRequiringProtection < 0) {
-    return 'Residents requiring protection must be 0 or greater.';
+  if (!isNonNegativeInteger(input.residentsRequiringProtection)) {
+    return 'Residents requiring protection must be a non-negative whole number.';
   }
   if (input.residentsRequiringProtection > input.totalResidents) {
     return 'Residents requiring protection cannot exceed total residents.';
   }
   if (
-    input.usableBlankets < 0 ||
-    input.usableJackets < 0 ||
-    input.requestedBlankets < 0 ||
-    input.requestedJackets < 0
+    !isNonNegativeInteger(input.usableBlankets) ||
+    !isNonNegativeInteger(input.usableJackets) ||
+    !isNonNegativeInteger(input.requestedBlankets) ||
+    !isNonNegativeInteger(input.requestedJackets)
   ) {
-    return 'Inventory and requested quantities cannot be negative.';
+    return 'Inventory and requested quantities must be non-negative whole numbers.';
+  }
+  if (input.overnightLowC !== undefined && !Number.isFinite(input.overnightLowC)) {
+    return 'Simulated overnight low temperature must be a valid number.';
+  }
+  if (input.windChillC !== undefined && !Number.isFinite(input.windChillC)) {
+    return 'Simulated wind chill temperature must be a valid number.';
   }
   return null;
 }
@@ -34,8 +45,13 @@ function validateShelterInput(input: ShelterFormInput): string | null {
 export function createShelter(
   state: AppState,
   input: ShelterFormInput,
-  actor: string
+  actor: string,
+  authActor?: AuthActor
 ): ServiceResult<{ state: AppState; shelter: Shelter }> {
+  if (authActor && !canCreateShelter(authActor.role)) {
+    return { ok: false, error: 'Only administrators can register new shelters.' };
+  }
+
   const err = validateShelterInput(input);
   if (err) return { ok: false, error: err };
 
@@ -45,23 +61,24 @@ export function createShelter(
     name: input.name.trim(),
     district: input.district.trim(),
     address: input.address.trim(),
-    totalResidents: Math.round(input.totalResidents),
-    residentsRequiringProtection: Math.round(input.residentsRequiringProtection),
-    usableBlankets: Math.round(input.usableBlankets),
-    usableJackets: Math.round(input.usableJackets),
-    requestedBlankets: Math.round(input.requestedBlankets),
-    requestedJackets: Math.round(input.requestedJackets),
+    totalResidents: input.totalResidents,
+    residentsRequiringProtection: input.residentsRequiringProtection,
+    usableBlankets: input.usableBlankets,
+    usableJackets: input.usableJackets,
+    requestedBlankets: input.requestedBlankets,
+    requestedJackets: input.requestedJackets,
     urgency: input.urgency,
     contactName: input.contactName.trim(),
     contactPhone: input.contactPhone.trim(),
     contactEmail: input.contactEmail.trim(),
+    managerUserId: undefined,
     lastUpdated: now,
     notes: input.notes?.trim() || undefined,
     weather: buildSimulatedWeather(
       input.district.trim(),
-      input.overnightLowC ?? -4,
-      input.windChillC ?? -8,
-      input.weatherCondition?.trim() || 'Cold & breezy'
+      input.overnightLowC ?? 4,
+      input.windChillC ?? 1,
+      input.weatherCondition?.trim() || 'Cold & hazy'
     ),
   };
 
@@ -105,10 +122,15 @@ export function updateShelter(
   state: AppState,
   shelterId: string,
   input: ShelterFormInput,
-  actor: string
+  actor: string,
+  authActor?: AuthActor
 ): ServiceResult<{ state: AppState; shelter: Shelter }> {
   const existing = state.shelters.find((s) => s.id === shelterId);
   if (!existing) return { ok: false, error: 'Shelter record not found.' };
+
+  if (authActor && !canManageShelter(authActor, existing)) {
+    return { ok: false, error: 'You do not have permission to edit this shelter.' };
+  }
 
   const err = validateShelterInput(input);
   if (err) return { ok: false, error: err };
@@ -119,12 +141,12 @@ export function updateShelter(
     name: input.name.trim(),
     district: input.district.trim(),
     address: input.address.trim(),
-    totalResidents: Math.round(input.totalResidents),
-    residentsRequiringProtection: Math.round(input.residentsRequiringProtection),
-    usableBlankets: Math.round(input.usableBlankets),
-    usableJackets: Math.round(input.usableJackets),
-    requestedBlankets: Math.round(input.requestedBlankets),
-    requestedJackets: Math.round(input.requestedJackets),
+    totalResidents: input.totalResidents,
+    residentsRequiringProtection: input.residentsRequiringProtection,
+    usableBlankets: input.usableBlankets,
+    usableJackets: input.usableJackets,
+    requestedBlankets: input.requestedBlankets,
+    requestedJackets: input.requestedJackets,
     urgency: input.urgency,
     contactName: input.contactName.trim(),
     contactPhone: input.contactPhone.trim(),
@@ -175,19 +197,24 @@ export function updateShelterInventory(
     residentsRequiringProtection: number;
     urgency: Shelter['urgency'];
   },
-  actor: string
+  actor: string,
+  authActor?: AuthActor
 ): ServiceResult<{ state: AppState; shelter: Shelter }> {
   const existing = state.shelters.find((s) => s.id === shelterId);
   if (!existing) return { ok: false, error: 'Shelter record not found.' };
 
+  if (authActor && !canManageShelter(authActor, existing)) {
+    return { ok: false, error: 'You do not have permission to update inventory for this shelter.' };
+  }
+
   if (
-    payload.usableBlankets < 0 ||
-    payload.usableJackets < 0 ||
-    payload.requestedBlankets < 0 ||
-    payload.requestedJackets < 0 ||
-    payload.residentsRequiringProtection < 0
+    !isNonNegativeInteger(payload.usableBlankets) ||
+    !isNonNegativeInteger(payload.usableJackets) ||
+    !isNonNegativeInteger(payload.requestedBlankets) ||
+    !isNonNegativeInteger(payload.requestedJackets) ||
+    !isNonNegativeInteger(payload.residentsRequiringProtection)
   ) {
-    return { ok: false, error: 'Counts cannot be negative.' };
+    return { ok: false, error: 'All inventory and resident counts must be non-negative whole numbers.' };
   }
   if (payload.residentsRequiringProtection > existing.totalResidents) {
     return {
@@ -199,11 +226,11 @@ export function updateShelterInventory(
   const now = new Date().toISOString();
   const updated: Shelter = {
     ...existing,
-    usableBlankets: Math.round(payload.usableBlankets),
-    usableJackets: Math.round(payload.usableJackets),
-    requestedBlankets: Math.round(payload.requestedBlankets),
-    requestedJackets: Math.round(payload.requestedJackets),
-    residentsRequiringProtection: Math.round(payload.residentsRequiringProtection),
+    usableBlankets: payload.usableBlankets,
+    usableJackets: payload.usableJackets,
+    requestedBlankets: payload.requestedBlankets,
+    requestedJackets: payload.requestedJackets,
+    residentsRequiringProtection: payload.residentsRequiringProtection,
     urgency: payload.urgency,
     lastUpdated: now,
   };
@@ -235,8 +262,13 @@ export function updateShelterInventory(
 export function deleteShelter(
   state: AppState,
   shelterId: string,
-  actor: string
+  actor: string,
+  authActor?: AuthActor
 ): ServiceResult<AppState> {
+  if (authActor && !canDeleteShelter(authActor.role)) {
+    return { ok: false, error: 'Only administrators can remove shelters.' };
+  }
+
   const existing = state.shelters.find((s) => s.id === shelterId);
   if (!existing) return { ok: false, error: 'Shelter record not found.' };
 

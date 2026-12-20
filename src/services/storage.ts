@@ -1,12 +1,13 @@
 import { AppState } from '../types/domain';
 import { createSeedState } from '../data/seedData';
 
-const STORAGE_KEY = 'blanketrun_state_v1';
+const STORAGE_KEY = 'blanketrun_state_v2';
 
 /**
- * Persistence adapter boundary.
- * Replace these synchronous localStorage functions with AWS API Gateway /
- * DynamoDB calls when connecting the production backend.
+ * Local-only Demo Mode persistence adapter.
+ * Used exclusively when AWS Amplify Gen 2 is not configured and the user
+ * explicitly opens Demo Mode. Production cloud mode uses AppSync + DynamoDB
+ * via src/services/awsDataService.ts.
  */
 export function loadAppState(): AppState {
   if (typeof window === 'undefined') {

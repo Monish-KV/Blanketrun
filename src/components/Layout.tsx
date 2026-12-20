@@ -5,8 +5,10 @@ import {
   Building2,
   GitBranch,
   LayoutDashboard,
+  LogOut,
   Menu,
   Package,
+  RefreshCw,
   RotateCcw,
   Truck,
   X,
@@ -59,6 +61,12 @@ const PAGE_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
 export function Layout({ children }: { children: React.ReactNode }) {
   const {
     state,
+    connectionMode,
+    authUser,
+    cloudError,
+    isSyncing,
+    refreshCloudData,
+    signOut,
     activeSection,
     setActiveSection,
     setRole,
@@ -86,6 +94,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   }, [notifOpen]);
 
   const currentPage = PAGE_TITLES[activeSection];
+  const isDemo = connectionMode === 'demo';
 
   const handleNavClick = (section: NavSection) => {
     setActiveSection(section);
@@ -105,7 +114,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <div className="flex items-center gap-2">
               <span className="w-6 h-6 rounded bg-[#2563EB] flex items-center justify-center shrink-0">
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M2.5 5.5H13.5M2.5 8.5H10.5M2.5 11.5H8" stroke="#FFFFFF" strokeWidth="1.75" strokeLinecap="round" />
+                  <path
+                    d="M2.5 5.5H13.5M2.5 8.5H10.5M2.5 11.5H8"
+                    stroke="#FFFFFF"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                  />
                 </svg>
               </span>
               <span className="text-[15px] font-semibold tracking-tight text-[#101C2C] whitespace-nowrap">
@@ -143,18 +157,44 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
         <div className="px-3 py-3 border-t border-[#E2E8F0] space-y-2 shrink-0">
           <div className="px-3 py-1.5">
-            <p className="text-xs font-medium text-[#526071]">Demo mode</p>
-            <p className="mt-0.5 text-xs text-[#64748B] leading-snug">
-              Data stored locally in this browser.
-            </p>
+            {isDemo ? (
+              <>
+                <p className="text-xs font-medium text-[#92400E]">Demo mode · Local storage</p>
+                <p className="mt-0.5 text-xs text-[#64748B] leading-snug">
+                  Not connected to AWS. Changes stay in this browser.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-xs font-medium text-[#15803D]">AWS Cognito session</p>
+                <p className="mt-0.5 text-xs text-[#64748B] leading-snug truncate" title={authUser?.email}>
+                  {authUser?.email}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#64748B]">
+                  Role: {ROLE_LABELS[state.activeRole]}
+                </p>
+              </>
+            )}
           </div>
+          {isDemo && (
+            <button
+              type="button"
+              onClick={() => setResetConfirmOpen(true)}
+              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-[#526071] bg-white border border-[#E2E8F0] rounded-md hover:text-[#101C2C] hover:bg-[#F5F7FA] transition-colors whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              Reset demo data
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setResetConfirmOpen(true)}
+            onClick={() => {
+              void signOut();
+            }}
             className="w-full flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-[#526071] bg-white border border-[#E2E8F0] rounded-md hover:text-[#101C2C] hover:bg-[#F5F7FA] transition-colors whitespace-nowrap"
           >
-            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-            Reset demo data
+            <LogOut className="w-3.5 h-3.5 shrink-0" />
+            {isDemo ? 'Exit demo mode' : 'Sign out'}
           </button>
         </div>
       </aside>
@@ -176,7 +216,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <div className="flex items-center gap-2">
                 <span className="w-6 h-6 rounded bg-[#2563EB] flex items-center justify-center shrink-0">
                   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <path d="M2.5 5.5H13.5M2.5 8.5H10.5M2.5 11.5H8" stroke="#FFFFFF" strokeWidth="1.75" strokeLinecap="round" />
+                    <path
+                      d="M2.5 5.5H13.5M2.5 8.5H10.5M2.5 11.5H8"
+                      stroke="#FFFFFF"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                    />
                   </svg>
                 </span>
                 <span className="text-[15px] font-semibold tracking-tight text-[#101C2C]">
@@ -207,23 +252,38 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         : 'text-[#526071] hover:bg-[#F5F7FA] hover:text-[#101C2C]'
                     }`}
                   >
-                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#2563EB]' : 'text-[#64748B]'}`} />
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${active ? 'text-[#2563EB]' : 'text-[#64748B]'}`}
+                    />
                     <span className="truncate">{item.label}</span>
                   </button>
                 );
               })}
             </nav>
-            <div className="p-3 border-t border-[#E2E8F0]">
+            <div className="p-3 border-t border-[#E2E8F0] space-y-2">
+              {isDemo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setResetConfirmOpen(true);
+                  }}
+                  className="w-full flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-[#526071] bg-white border border-[#E2E8F0] rounded-md hover:text-[#101C2C] hover:bg-[#F5F7FA] transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reset demo data
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
-                  setResetConfirmOpen(true);
+                  void signOut();
                 }}
                 className="w-full flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-[#526071] bg-white border border-[#E2E8F0] rounded-md hover:text-[#101C2C] hover:bg-[#F5F7FA] transition-colors"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Reset demo data
+                <LogOut className="w-3.5 h-3.5" />
+                {isDemo ? 'Exit demo mode' : 'Sign out'}
               </button>
             </div>
           </aside>
@@ -249,27 +309,45 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-            {/* Demo role switcher */}
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor="demo-role-select"
-                className="hidden sm:inline text-xs font-medium text-[#526071] whitespace-nowrap"
-              >
-                Demo role
-              </label>
-              <select
-                id="demo-role-select"
-                value={state.activeRole}
-                onChange={(e) => setRole(e.target.value as UserRole)}
-                className="h-8 px-2.5 text-xs font-medium text-[#101C2C] bg-white border border-[#CBD5E1] rounded-md hover:border-[#94A3B8] transition-colors cursor-pointer"
-              >
-                {(Object.keys(ROLE_LABELS) as UserRole[]).map((role) => (
-                  <option key={role} value={role}>
-                    {ROLE_LABELS[role]}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {isDemo ? (
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="demo-role-select"
+                  className="hidden sm:inline text-xs font-medium text-[#526071] whitespace-nowrap"
+                >
+                  Demo role
+                </label>
+                <select
+                  id="demo-role-select"
+                  value={state.activeRole}
+                  onChange={(e) => setRole(e.target.value as UserRole)}
+                  className="h-8 px-2.5 text-xs font-medium text-[#101C2C] bg-white border border-[#CBD5E1] rounded-md hover:border-[#94A3B8] transition-colors cursor-pointer"
+                >
+                  {(Object.keys(ROLE_LABELS) as UserRole[]).map((role) => (
+                    <option key={role} value={role}>
+                      {ROLE_LABELS[role]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="hidden sm:inline text-xs text-[#526071] whitespace-nowrap">
+                  {authUser?.fullName} · <span className="font-medium text-[#101C2C]">{ROLE_LABELS[state.activeRole]}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void refreshCloudData();
+                  }}
+                  disabled={isSyncing}
+                  className="inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-[#526071] bg-white border border-[#E2E8F0] rounded-md hover:text-[#101C2C] hover:bg-[#F5F7FA] disabled:opacity-60 transition-colors"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+              </div>
+            )}
 
             {/* Notifications popover */}
             <div className="relative" ref={notifRef}>
@@ -281,9 +359,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               >
                 <Bell className="w-4 h-4" />
                 {metrics.unreadNotificationsCount > 0 && (
-                  <span
-                    className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full bg-[#DC2626] text-white text-[10px] font-semibold tabular-nums"
-                  >
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full bg-[#DC2626] text-white text-[10px] font-semibold tabular-nums">
                     {metrics.unreadNotificationsCount}
                   </span>
                 )}
@@ -292,9 +368,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               {notifOpen && (
                 <div className="absolute right-0 mt-2 w-80 max-w-[90vw] bg-white border border-[#CBD5E1] rounded-lg shadow-sm z-40">
                   <div className="flex items-center justify-between px-4 py-2.5 border-b border-[#E2E8F0]">
-                    <span className="text-xs font-semibold text-[#101C2C]">
-                      Notifications
-                    </span>
+                    <span className="text-xs font-semibold text-[#101C2C]">Notifications</span>
                     {metrics.unreadNotificationsCount > 0 && (
                       <button
                         type="button"
@@ -355,10 +429,30 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
         {/* Page body */}
         <main className="flex-1 w-full max-w-[1380px] mx-auto px-4 sm:px-6 py-5 sm:py-6">
+          {cloudError && !isDemo && (
+            <div className="mb-4 px-4 py-3 bg-[#FEF2F2] border border-[#FECACA] rounded-lg flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="text-xs text-[#B91C1C]">
+                <p className="font-semibold">Unable to sync with AWS AppSync</p>
+                <p className="mt-0.5">{cloudError}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshCloudData();
+                }}
+                className="px-3 py-1.5 text-xs font-medium text-[#B91C1C] bg-white border border-[#FCA5A5] rounded-md hover:bg-[#FEE2E2] whitespace-nowrap shrink-0"
+              >
+                Retry sync
+              </button>
+            </div>
+          )}
+
           <div className="mb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <p className="text-sm text-[#526071]">{currentPage.subtitle}</p>
             <p className="text-xs text-[#64748B] whitespace-nowrap">
-              Viewing as <span className="font-medium text-[#101C2C]">{ROLE_LABELS[state.activeRole]}</span>
+              Viewing as{' '}
+              <span className="font-medium text-[#101C2C]">{ROLE_LABELS[state.activeRole]}</span>
+              {isDemo ? ' (Demo Mode)' : ''}
             </p>
           </div>
           {children}
@@ -373,7 +467,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           setResetConfirmOpen(false);
         }}
         title="Reset demo data?"
-        description="This replaces all shelters, donations, approved allocations, and volunteer task changes stored in your browser with the initial sample dataset."
+        description="This replaces all shelters, donations, approved allocations, and volunteer task changes stored in your browser with the initial Indian sample dataset."
         confirmLabel="Reset data"
         destructive
       />

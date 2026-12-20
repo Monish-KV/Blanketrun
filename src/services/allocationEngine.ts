@@ -136,7 +136,7 @@ export function generateAllocationPlan(
         if (allocateQty <= 0) continue;
 
         const shortageAfter = shortage - allocateQty;
-        const isPartial = shortageAfter > 0 || allocateQty < donation.availableQuantity;
+        const isPartial = shortageAfter > 0 || allocateQty < available;
 
         const matchLabel =
           pass.compatibility === 'direct'
