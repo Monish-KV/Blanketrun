@@ -149,6 +149,15 @@ export function DonationsView() {
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (
+      !form.donorName.trim() ||
+      !form.donorContact.trim() ||
+      !form.pickupDistrict.trim() ||
+      !form.pickupLocation.trim()
+    ) {
+      setFormError('Donor name, contact info, pickup district, and pickup address are required.');
+      return;
+    }
     const parsedTotal = totalQtyInput.trim() === '' ? NaN : Number(totalQtyInput);
     if (!Number.isFinite(parsedTotal) || !Number.isInteger(parsedTotal)) {
       setFormError('Total quantity must be a whole number (no decimals).');
@@ -414,7 +423,7 @@ export function DonationsView() {
           </>
         }
       >
-        <form id="donation-form" onSubmit={handleFormSubmit} className="space-y-4">
+        <form id="donation-form" onSubmit={handleFormSubmit} noValidate className="space-y-4">
           {formError && (
             <div className="px-3 py-2 text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-md">
               {formError}

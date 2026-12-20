@@ -360,7 +360,13 @@ export function AllocationView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {allocationPlan.unmetDemandByShelter.map((row) => (
+                {allocationPlan.unmetDemandByShelter.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-6 px-4 text-center text-xs text-[#64748B]">
+                      No shelters registered yet.
+                    </td>
+                  </tr>
+                ) : allocationPlan.unmetDemandByShelter.map((row) => (
                   <tr key={row.shelterId}>
                     <td className="py-2.5 px-4">
                       <p className="text-xs font-medium text-[#101C2C] whitespace-nowrap">
@@ -400,7 +406,11 @@ export function AllocationView() {
             </p>
           </div>
           <div className="divide-y divide-[#E2E8F0] max-h-80 overflow-y-auto">
-            {state.allocations.map((alc) => (
+            {state.allocations.length === 0 ? (
+              <p className="px-5 py-6 text-center text-xs text-[#64748B]">
+                No allocations have been approved yet.
+              </p>
+            ) : state.allocations.map((alc) => (
               <div key={alc.id} className="px-5 py-3 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-[#101C2C]">

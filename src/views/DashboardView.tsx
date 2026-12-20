@@ -127,7 +127,11 @@ export function DashboardView() {
             </button>
           </div>
           <div className="p-5 space-y-4 flex-1">
-            {urgentShelters.map((gap) => {
+            {urgentShelters.length === 0 ? (
+              <p className="text-xs text-[#64748B] py-6 text-center">
+                No shelters registered yet. Add a shelter to calculate Warmth Gap scores.
+              </p>
+            ) : urgentShelters.map((gap) => {
               const barColor =
                 gap.priority === 'Critical'
                   ? 'bg-[#DC2626]'
@@ -271,7 +275,13 @@ export function DashboardView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {urgentShelters.map((gap) => (
+                {urgentShelters.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-6 px-4 text-center text-xs text-[#64748B]">
+                      No active shelter requests right now.
+                    </td>
+                  </tr>
+                ) : urgentShelters.map((gap) => (
                   <tr
                     key={gap.shelterId}
                     className="hover:bg-[#F8FAFC] transition-colors cursor-pointer"
@@ -328,7 +338,13 @@ export function DashboardView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {recentDonations.map((donation) => (
+                {recentDonations.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-6 px-4 text-center text-xs text-[#64748B]">
+                      No donations registered yet.
+                    </td>
+                  </tr>
+                ) : recentDonations.map((donation) => (
                   <tr
                     key={donation.id}
                     className="hover:bg-[#F8FAFC] transition-colors cursor-pointer"
@@ -372,7 +388,11 @@ export function DashboardView() {
           </button>
         </div>
         <div className="divide-y divide-[#E2E8F0]">
-          {recentVolunteerActivity.map((event) => (
+          {recentVolunteerActivity.length === 0 ? (
+            <p className="px-5 py-6 text-center text-xs text-[#64748B]">
+              No volunteer or allocation activity recorded yet.
+            </p>
+          ) : recentVolunteerActivity.map((event) => (
             <div
               key={event.id}
               className="px-5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5"

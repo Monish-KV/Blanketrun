@@ -176,6 +176,14 @@ export function SheltersView() {
       setFormError('Name, district, and street address are required.');
       return;
     }
+    if (!form.contactName.trim() || !form.contactPhone.trim() || !form.contactEmail.trim()) {
+      setFormError('Contact person, phone, and email are required.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.contactEmail.trim())) {
+      setFormError('Enter a valid contact email address.');
+      return;
+    }
     if (
       !isNonNegInt(form.totalResidents) ||
       !isNonNegInt(form.residentsRequiringProtection) ||
@@ -461,7 +469,7 @@ export function SheltersView() {
           </>
         }
       >
-        <form id="shelter-form" onSubmit={handleSaveForm} className="space-y-4">
+        <form id="shelter-form" onSubmit={handleSaveForm} noValidate className="space-y-4">
           {formError && (
             <div className="px-3 py-2 text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-md">
               {formError}
@@ -684,7 +692,7 @@ export function SheltersView() {
         }
       >
         {inventoryShelter && (
-          <form id="inventory-form" onSubmit={handleSaveInventory} className="space-y-4">
+          <form id="inventory-form" onSubmit={handleSaveInventory} noValidate className="space-y-4">
             {invError && (
               <div className="px-3 py-2 text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-md">
                 {invError}
