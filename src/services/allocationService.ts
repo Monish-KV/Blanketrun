@@ -1,0 +1,201 @@
+import {
+  AllocationRecommendation,
+  AllocationRecord,
+  AppState,
+  DonationStatus,
+  PickupTask,
+  ServiceResult,
+} from '../types/domain';
+import { computeShelterShortages, generateId, ITEM_TYPE_LABELS } from '../utils/formatters';
+
+function getDonationStatus(total: number, available: number): DonationStatus {
+  if (available <= 0) return 'allocated';
+  if (available < total) return 'partially_allocated';
+  return 'available';
+}
+
+export function approveAllocation(
+  state: AppState,
+  recommendation: AllocationRecommendation,
+  requestedQuantity: number,
+  approvedBy: string
+): ServiceResult<{ state: AppState; allocation: AllocationRecord; task: PickupTask }> {
+  const donation = state.donations.find((d) => d.id === recommendation.donationId);
+  const shelter = state.shelters.find((s) => s.id === recommendation.shelterId);
+
+  if (!donation) return { ok: false, error: 'Source donation no longer exists.' };
+  if (!shelter) return { ok: false, error: 'Target shelter no longer exists.' };
+
+  const qty = Math.round(requestedQuantity);
+  if (!Number.isFinite(qty) || qty <= 0) {
+    return { ok: false, error: 'Allocation quantity must be greater than 0.' };
+  }
+  if (qty > donation.availableQuantity) {
+    return {
+      ok: false,
+      error: `Cannot allocate ${qty} units: only ${donation.availableQuantity} available in ${donation.id}.`,
+    };
+  }
+
+  const shortages = computeShelterShortages(shelter);
+  const currentShortage =
+    recommendation.targetNeedType === 'blankets'
+      ? shortages.blanketShortage
+      : shortages.jacketShortage;
+
+  if (qty > currentShortage) {
+    return {
+      ok: false,
+      error: `Cannot allocate ${qty} units: ${shelter.name} only has ${currentShortage} remaining ${recommendation.targetNeedType} needed.`,
+    };
+  }
+
+  const now = new Date().toISOString();
+  const allocationId = generateId('ALC');
+  const taskId = generateId('TSK');
+
+  const allocation: AllocationRecord = {
+    id: allocationId,
+    approvedAt: now,
+    approvedBy,
+    shelterId: shelter.id,
+    shelterName: shelter.name,
+    donationId: donation.id,
+    donorName: donation.donorOrganization || donation.donorName,
+    itemType: donation.itemType,
+    targetNeedType: recommendation.targetNeedType,
+    compatibility: recommendation.compatibility,
+    quantity: qty,
+    warmthGapScoreAtApproval: recommendation.warmthGapScore,
+    reason: recommendation.reason,
+    pickupTaskId: taskId,
+  };
+
+  const task: PickupTask = {
+    id: taskId,
+    donationId: donation.id,
+    itemType: donation.itemType,
+    donorName: donation.donorOrganization || donation.donorName,
+    pickupLocation: `${donation.pickupLocation}, ${donation.pickupDistrict}`,
+    shelterId: shelter.id,
+    shelterName: shelter.name,
+    shelterAddress: shelter.address,
+    quantity: qty,
+    assignedVolunteer: null,
+    status: 'Available',
+    createdAt: now,
+    updatedAt: now,
+    allocationId,
+    notes:
+      recommendation.compatibility === 'supplemental'
+        ? `Supplemental allocation covering ${recommendation.targetNeedType} deficit.`
+        : `Direct ${ITEM_TYPE_LABELS[donation.itemType].toLowerCase()} allocation approved by ${approvedBy}.`,
+  };
+
+  const nextAvailable = donation.availableQuantity - qty;
+  const updatedDonations = state.donations.map((d) =>
+    d.id === donation.id
+      ? {
+          ...d,
+          availableQuantity: nextAvailable,
+          status: getDonationStatus(d.totalQuantity, nextAvailable),
+        }
+      : d
+  );
+
+  const updatedShelters = state.shelters.map((s) => {
+    if (s.id !== shelter.id) return s;
+    const isBlanketTarget = recommendation.targetNeedType === 'blankets';
+    return {
+      ...s,
+      usableBlankets: isBlanketTarget ? s.usableBlankets + qty : s.usableBlankets,
+      usableJackets: !isBlanketTarget ? s.usableJackets + qty : s.usableJackets,
+      lastUpdated: now,
+    };
+  });
+
+  return {
+    ok: true,
+    data: {
+      allocation,
+      task,
+      state: {
+        ...state,
+        donations: updatedDonations,
+        shelters: updatedShelters,
+        allocations: [allocation, ...state.allocations],
+        pickupTasks: [task, ...state.pickupTasks],
+        lastModified: now,
+        activities: [
+          {
+            id: generateId('ACT'),
+            timestamp: now,
+            category: 'allocation',
+            summary: `Allocation ${allocationId} approved`,
+            detail: `${qty} ${ITEM_TYPE_LABELS[donation.itemType].toLowerCase()} from ${donation.id} assigned to ${shelter.name}. Pickup task ${taskId} created.`,
+            actor: approvedBy,
+          },
+          ...state.activities,
+        ],
+        notifications: [
+          {
+            id: generateId('NTF'),
+            timestamp: now,
+            title: `Pickup task ready: ${taskId}`,
+            description: `${qty} ${ITEM_TYPE_LABELS[donation.itemType].toLowerCase()} scheduled from ${donation.pickupDistrict} to ${shelter.name}.`,
+            severity: 'info',
+            read: false,
+            targetSection: 'volunteers',
+          },
+          ...state.notifications,
+        ],
+      },
+    },
+  };
+}
+
+export function approveBatchAllocations(
+  state: AppState,
+  items: Array<{ recommendation: AllocationRecommendation; quantity: number }>,
+  approvedBy: string
+): ServiceResult<{ state: AppState; count: number; totalUnits: number }> {
+  if (items.length === 0) {
+    return { ok: false, error: 'No allocations selected to approve.' };
+  }
+
+  let currentState = state;
+  let approvedCount = 0;
+  let totalUnits = 0;
+
+  for (const item of items) {
+    if (item.quantity <= 0) continue;
+    const result = approveAllocation(
+      currentState,
+      item.recommendation,
+      item.quantity,
+      approvedBy
+    );
+    if (!result.ok || !result.data) {
+      return {
+        ok: false,
+        error: result.error ?? `Failed while approving ${item.recommendation.id}.`,
+      };
+    }
+    currentState = result.data.state;
+    approvedCount += 1;
+    totalUnits += item.quantity;
+  }
+
+  if (approvedCount === 0) {
+    return { ok: false, error: 'All recommended quantities were zero.' };
+  }
+
+  return {
+    ok: true,
+    data: {
+      state: currentState,
+      count: approvedCount,
+      totalUnits,
+    },
+  };
+}

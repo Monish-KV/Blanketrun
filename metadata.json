@@ -1,0 +1,6 @@
+{
+  "name": "BlanketRun",
+  "description": "Winter Relief Intelligence Network connecting donors, shelters, and volunteers with Warmth Gap scoring and priority-based donation allocation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
