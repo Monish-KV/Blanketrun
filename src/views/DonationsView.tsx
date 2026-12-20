@@ -18,6 +18,11 @@ import { StatusTag } from '../components/ui/StatusTag';
 import { Modal } from '../components/ui/Modal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmptyState } from '../components/ui/EmptyState';
+import {
+  getAllocatedQuantityFromRecords,
+  getDonationAllocatedQuantity,
+  getMaxAvailableQuantity,
+} from '../services/donationService';
 
 const EMPTY_DONATION: DonationFormInput = {
   donorName: '',
@@ -60,10 +65,11 @@ export function DonationsView() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Donation | null>(null);
   const [form, setForm] = useState<DonationFormInput>(EMPTY_DONATION);
+  const [totalQtyInput, setTotalQtyInput] = useState(String(EMPTY_DONATION.totalQuantity));
   const [formError, setFormError] = useState<string | null>(null);
 
   const [qtyTarget, setQtyTarget] = useState<Donation | null>(null);
-  const [nextAvailable, setNextAvailable] = useState(0);
+  const [qtyInput, setQtyInput] = useState('0');
   const [qtyError, setQtyError] = useState<string | null>(null);
 
   const [historyTarget, setHistoryTarget] = useState<Donation | null>(null);
@@ -95,6 +101,7 @@ export function DonationsView() {
   const openRegister = () => {
     setEditing(null);
     setForm(EMPTY_DONATION);
+    setTotalQtyInput(String(EMPTY_DONATION.totalQuantity));
     setFormError(null);
     setFormOpen(true);
   };
@@ -113,23 +120,59 @@ export function DonationsView() {
       pickupDistrict: d.pickupDistrict,
       notes: d.notes ?? '',
     });
+    setTotalQtyInput(String(d.totalQuantity));
     setFormError(null);
     setFormOpen(true);
   };
 
   const openQtyModal = (d: Donation) => {
     setQtyTarget(d);
-    setNextAvailable(d.availableQuantity);
+    setQtyInput(String(d.availableQuantity));
     setQtyError(null);
   };
 
+  const editingAllocatedFromRecords = editing
+    ? getAllocatedQuantityFromRecords(state.allocations, editing.id)
+    : 0;
+  const editingAllocatedTotal = editing
+    ? getDonationAllocatedQuantity(state, editing)
+    : 0;
+
+  const qtyTargetAllocated = qtyTarget
+    ? getDonationAllocatedQuantity(state, qtyTarget)
+    : 0;
+  const qtyTargetMaxAvailable = qtyTarget
+    ? getMaxAvailableQuantity(state, qtyTarget)
+    : 0;
+
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (form.totalQuantity <= 0) {
+    const parsedTotal = totalQtyInput.trim() === '' ? NaN : Number(totalQtyInput);
+    if (!Number.isFinite(parsedTotal) || !Number.isInteger(parsedTotal)) {
+      setFormError('Total quantity must be a whole number (no decimals).');
+      return;
+    }
+    if (parsedTotal <= 0) {
       setFormError('Total quantity must be greater than 0.');
       return;
     }
-    const ok = editing ? editDonation(editing.id, form) : addDonation(form);
+    if (editing && editingAllocatedFromRecords > 0 && parsedTotal !== editing.totalQuantity) {
+      setFormError(
+        `Total quantity cannot be changed after allocations have been recorded (original total: ${editing.totalQuantity}, allocated: ${editingAllocatedFromRecords}).`
+      );
+      return;
+    }
+    if (editing && parsedTotal < editingAllocatedTotal) {
+      setFormError(
+        `Total quantity cannot be less than already-allocated units (${editingAllocatedTotal}).`
+      );
+      return;
+    }
+    const payload: DonationFormInput = {
+      ...form,
+      totalQuantity: parsedTotal,
+    };
+    const ok = editing ? editDonation(editing.id, payload) : addDonation(payload);
     if (ok) {
       setFormOpen(false);
       setFormError(null);
@@ -139,13 +182,21 @@ export function DonationsView() {
   const handleQtySubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!qtyTarget) return;
-    if (nextAvailable < 0 || nextAvailable > qtyTarget.totalQuantity) {
+    const trimmed = qtyInput.trim();
+    const parsed = trimmed === '' ? NaN : Number(trimmed);
+    if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 0) {
+      setQtyError('Available quantity must be a non-negative whole number.');
+      return;
+    }
+    if (parsed > qtyTargetMaxAvailable) {
       setQtyError(
-        `Available quantity must be between 0 and ${qtyTarget.totalQuantity}.`
+        qtyTargetMaxAvailable === 0
+          ? `Cannot set available quantity to ${parsed}: all ${qtyTarget.totalQuantity} units are already allocated. Maximum available quantity is 0.`
+          : `Cannot set available quantity to ${parsed}: ${qtyTargetAllocated} of ${qtyTarget.totalQuantity} units are already allocated. Maximum available quantity is ${qtyTargetMaxAvailable}.`
       );
       return;
     }
-    const ok = adjustDonationAvailable(qtyTarget.id, nextAvailable);
+    const ok = adjustDonationAvailable(qtyTarget.id, parsed);
     if (ok) setQtyTarget(null);
   };
 
@@ -426,11 +477,21 @@ export function DonationsView() {
                 id="dn-total"
                 type="number"
                 min={1}
+                step={1}
                 required
-                className={`${INPUT_CLASS} font-mono tabular-nums`}
-                value={form.totalQuantity}
-                onChange={(e) => setForm({ ...form, totalQuantity: Number(e.target.value) })}
+                disabled={Boolean(editing && editingAllocatedFromRecords > 0)}
+                className={`${INPUT_CLASS} font-mono tabular-nums disabled:bg-[#F8FAFC] disabled:text-[#64748B] disabled:cursor-not-allowed`}
+                value={totalQtyInput}
+                onChange={(e) => {
+                  setTotalQtyInput(e.target.value);
+                  setFormError(null);
+                }}
               />
+              {editing && editingAllocatedFromRecords > 0 && (
+                <p className="mt-1 text-[11px] text-[#64748B]">
+                  Locked to preserve allocation history ({editingAllocatedFromRecords} allocated).
+                </p>
+              )}
             </div>
             <div>
               <label className={LABEL_CLASS} htmlFor="dn-district">Pickup district</label>
@@ -473,7 +534,7 @@ export function DonationsView() {
         title={`Update available quantity — ${qtyTarget?.id ?? ''}`}
         subtitle={
           qtyTarget
-            ? `Registered total: ${qtyTarget.totalQuantity} ${ITEM_TYPE_LABELS[qtyTarget.itemType].toLowerCase()}`
+            ? `Total: ${qtyTarget.totalQuantity} · Allocated: ${qtyTargetAllocated} · Max available: ${qtyTargetMaxAvailable} ${ITEM_TYPE_LABELS[qtyTarget.itemType].toLowerCase()}`
             : undefined
         }
         maxWidthClass="max-w-md"
@@ -497,7 +558,7 @@ export function DonationsView() {
         }
       >
         {qtyTarget && (
-          <form id="qty-form" onSubmit={handleQtySubmit} className="space-y-3">
+          <form id="qty-form" onSubmit={handleQtySubmit} noValidate className="space-y-3">
             {qtyError && (
               <div className="px-3 py-2 text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-md">
                 {qtyError}
@@ -505,21 +566,25 @@ export function DonationsView() {
             )}
             <div>
               <label className={LABEL_CLASS} htmlFor="qty-input">
-                Available units (0 to {qtyTarget.totalQuantity})
+                Available units (0 to {qtyTargetMaxAvailable})
               </label>
               <input
                 id="qty-input"
                 type="number"
                 min={0}
-                max={qtyTarget.totalQuantity}
+                max={qtyTargetMaxAvailable}
+                step={1}
                 required
                 className={`${INPUT_CLASS} font-mono tabular-nums`}
-                value={nextAvailable}
-                onChange={(e) => setNextAvailable(Number(e.target.value))}
+                value={qtyInput}
+                onChange={(e) => {
+                  setQtyInput(e.target.value);
+                  setQtyError(null);
+                }}
               />
             </div>
             <p className="text-xs text-[#526071]">
-              Setting available stock to 0 marks this donation as fully allocated so it will not be suggested again.
+              Previously allocated stock ({qtyTargetAllocated} unit{qtyTargetAllocated === 1 ? '' : 's'}) cannot be restored through editing. Setting available stock to 0 marks this donation as allocated.
             </p>
           </form>
         )}
@@ -564,7 +629,7 @@ export function DonationsView() {
               <div className="border border-[#E2E8F0] rounded-md p-3">
                 <p className="text-xs text-[#64748B]">Allocated</p>
                 <p className="mt-1 font-mono text-base font-semibold text-[#101C2C] tabular-nums">
-                  {historyTarget.totalQuantity - historyTarget.availableQuantity}
+                  {getDonationAllocatedQuantity(state, historyTarget)}
                 </p>
               </div>
             </div>

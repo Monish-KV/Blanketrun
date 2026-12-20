@@ -7,6 +7,7 @@ import {
   ServiceResult,
 } from '../types/domain';
 import { computeShelterShortages, generateId, ITEM_TYPE_LABELS } from '../utils/formatters';
+import { getAllocatedQuantityFromRecords } from './donationService';
 
 function getDonationStatus(total: number, available: number): DonationStatus {
   if (available <= 0) return 'allocated';
@@ -26,14 +27,20 @@ export function approveAllocation(
   if (!donation) return { ok: false, error: 'Source donation no longer exists.' };
   if (!shelter) return { ok: false, error: 'Target shelter no longer exists.' };
 
-  const qty = Math.round(requestedQuantity);
-  if (!Number.isFinite(qty) || qty <= 0) {
+  if (!Number.isFinite(requestedQuantity) || !Number.isInteger(requestedQuantity)) {
+    return { ok: false, error: 'Allocation quantity must be a whole number.' };
+  }
+  const qty = requestedQuantity;
+  if (qty <= 0) {
     return { ok: false, error: 'Allocation quantity must be greater than 0.' };
   }
-  if (qty > donation.availableQuantity) {
+  const allocatedFromRecords = getAllocatedQuantityFromRecords(state.allocations, donation.id);
+  const unallocatedByRecords = Math.max(0, donation.totalQuantity - allocatedFromRecords);
+  const effectiveAvailable = Math.min(donation.availableQuantity, unallocatedByRecords);
+  if (qty > effectiveAvailable) {
     return {
       ok: false,
-      error: `Cannot allocate ${qty} units: only ${donation.availableQuantity} available in ${donation.id}.`,
+      error: `Cannot allocate ${qty} units: only ${effectiveAvailable} available in ${donation.id}.`,
     };
   }
 
@@ -92,7 +99,7 @@ export function approveAllocation(
         : `Direct ${ITEM_TYPE_LABELS[donation.itemType].toLowerCase()} allocation approved by ${approvedBy}.`,
   };
 
-  const nextAvailable = donation.availableQuantity - qty;
+  const nextAvailable = Math.max(0, effectiveAvailable - qty);
   const updatedDonations = state.donations.map((d) =>
     d.id === donation.id
       ? {
@@ -168,7 +175,13 @@ export function approveBatchAllocations(
   let totalUnits = 0;
 
   for (const item of items) {
-    if (item.quantity <= 0) continue;
+    if (!Number.isFinite(item.quantity) || !Number.isInteger(item.quantity) || item.quantity < 0) {
+      return {
+        ok: false,
+        error: `Allocation quantity for ${item.recommendation.id} must be a non-negative whole number.`,
+      };
+    }
+    if (item.quantity === 0) continue;
     const result = approveAllocation(
       currentState,
       item.recommendation,

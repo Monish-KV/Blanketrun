@@ -1,4 +1,11 @@
-import { AppState, Donation, DonationFormInput, DonationStatus, ServiceResult } from '../types/domain';
+import {
+  AllocationRecord,
+  AppState,
+  Donation,
+  DonationFormInput,
+  DonationStatus,
+  ServiceResult,
+} from '../types/domain';
 import { generateId, ITEM_TYPE_LABELS } from '../utils/formatters';
 
 function deriveStatus(totalQuantity: number, availableQuantity: number): DonationStatus {
@@ -7,19 +14,59 @@ function deriveStatus(totalQuantity: number, availableQuantity: number): Donatio
   return 'available';
 }
 
+export function getAllocatedQuantityFromRecords(
+  allocations: AllocationRecord[],
+  donationId: string
+): number {
+  return allocations.reduce(
+    (sum, record) => (record.donationId === donationId ? sum + record.quantity : sum),
+    0
+  );
+}
+
+/**
+ * Returns the genuinely allocated/committed quantity for a donation.
+ * Takes the maximum of recorded allocation history and (totalQuantity - availableQuantity)
+ * so corrupted or missing allocation records can never be used to restore committed stock.
+ */
+export function getDonationAllocatedQuantity(
+  state: Pick<AppState, 'allocations'>,
+  donation: Pick<Donation, 'id' | 'totalQuantity' | 'availableQuantity'>
+): number {
+  const fromRecords = getAllocatedQuantityFromRecords(state.allocations, donation.id);
+  const fromBalance = Math.max(0, donation.totalQuantity - donation.availableQuantity);
+  return Math.max(fromRecords, fromBalance);
+}
+
+export function getMaxAvailableQuantity(
+  state: Pick<AppState, 'allocations'>,
+  donation: Pick<Donation, 'id' | 'totalQuantity' | 'availableQuantity'>
+): number {
+  return Math.max(0, donation.totalQuantity - getDonationAllocatedQuantity(state, donation));
+}
+
+function isNonNegativeInteger(value: number): boolean {
+  return Number.isFinite(value) && Number.isInteger(value) && value >= 0;
+}
+
 function validateDonationInput(input: DonationFormInput): string | null {
   if (!input.donorName.trim()) return 'Donor name is required.';
   if (!input.donorContact.trim()) return 'Donor contact info is required.';
   if (!input.pickupLocation.trim()) return 'Pickup location is required.';
   if (!input.pickupDistrict.trim()) return 'Pickup district is required.';
-  if (!Number.isFinite(input.totalQuantity) || input.totalQuantity <= 0) {
+  if (!Number.isFinite(input.totalQuantity) || !Number.isInteger(input.totalQuantity)) {
+    return 'Total quantity must be a whole number (no decimals).';
+  }
+  if (input.totalQuantity <= 0) {
     return 'Total quantity must be greater than 0.';
   }
-  if (
-    input.availableQuantity !== undefined &&
-    (input.availableQuantity < 0 || input.availableQuantity > input.totalQuantity)
-  ) {
-    return 'Available quantity must be between 0 and total quantity.';
+  if (input.availableQuantity !== undefined) {
+    if (!isNonNegativeInteger(input.availableQuantity)) {
+      return 'Available quantity must be a non-negative whole number.';
+    }
+    if (input.availableQuantity > input.totalQuantity) {
+      return 'Available quantity cannot exceed total quantity.';
+    }
   }
   return null;
 }
@@ -33,9 +80,8 @@ export function createDonation(
   if (err) return { ok: false, error: err };
 
   const now = new Date().toISOString();
-  const total = Math.round(input.totalQuantity);
-  const available =
-    input.availableQuantity !== undefined ? Math.round(input.availableQuantity) : total;
+  const total = input.totalQuantity;
+  const available = input.availableQuantity !== undefined ? input.availableQuantity : total;
 
   const donation: Donation = {
     id: generateId('DON'),
@@ -101,8 +147,17 @@ export function updateDonation(
   const err = validateDonationInput(input);
   if (err) return { ok: false, error: err };
 
-  const allocatedAlready = existing.totalQuantity - existing.availableQuantity;
-  const newTotal = Math.round(input.totalQuantity);
+  const allocatedFromRecords = getAllocatedQuantityFromRecords(state.allocations, existing.id);
+  const allocatedAlready = getDonationAllocatedQuantity(state, existing);
+  const newTotal = input.totalQuantity;
+
+  if (allocatedFromRecords > 0 && newTotal !== existing.totalQuantity) {
+    return {
+      ok: false,
+      error: `Total quantity cannot be changed after allocations have been recorded (original total: ${existing.totalQuantity}, allocated: ${allocatedFromRecords}).`,
+    };
+  }
+
   if (newTotal < allocatedAlready) {
     return {
       ok: false,
@@ -110,13 +165,19 @@ export function updateDonation(
     };
   }
 
+  const maxAvailable = Math.max(0, newTotal - allocatedAlready);
   const nextAvailable =
     input.availableQuantity !== undefined
-      ? Math.round(input.availableQuantity)
-      : Math.max(0, newTotal - allocatedAlready);
+      ? input.availableQuantity
+      : allocatedFromRecords > 0
+      ? Math.min(existing.availableQuantity, maxAvailable)
+      : maxAvailable;
 
-  if (nextAvailable > newTotal) {
-    return { ok: false, error: 'Available quantity cannot exceed total quantity.' };
+  if (nextAvailable > maxAvailable) {
+    return {
+      ok: false,
+      error: `Cannot set available quantity to ${nextAvailable}: ${allocatedAlready} of ${newTotal} units are already allocated. Maximum available quantity is ${maxAvailable}.`,
+    };
   }
 
   const now = new Date().toISOString();
@@ -168,22 +229,34 @@ export function updateDonationAvailableQuantity(
   const existing = state.donations.find((d) => d.id === donationId);
   if (!existing) return { ok: false, error: 'Donation record not found.' };
 
-  if (!Number.isFinite(newAvailable) || newAvailable < 0) {
-    return { ok: false, error: 'Available quantity cannot be negative.' };
-  }
-  if (newAvailable > existing.totalQuantity) {
+  if (!isNonNegativeInteger(newAvailable)) {
     return {
       ok: false,
-      error: `Available quantity cannot exceed registered total (${existing.totalQuantity}).`,
+      error: 'Available quantity must be a non-negative whole number.',
+    };
+  }
+
+  const allocatedAlready = getDonationAllocatedQuantity(state, existing);
+  const maxAvailable = Math.max(0, existing.totalQuantity - allocatedAlready);
+
+  if (newAvailable > maxAvailable) {
+    if (maxAvailable === 0) {
+      return {
+        ok: false,
+        error: `Cannot set available quantity to ${newAvailable}: all ${existing.totalQuantity} units are already allocated. Maximum available quantity is 0.`,
+      };
+    }
+    return {
+      ok: false,
+      error: `Cannot set available quantity to ${newAvailable}: ${allocatedAlready} of ${existing.totalQuantity} units are already allocated. Maximum available quantity is ${maxAvailable}.`,
     };
   }
 
   const now = new Date().toISOString();
-  const qty = Math.round(newAvailable);
   const updated: Donation = {
     ...existing,
-    availableQuantity: qty,
-    status: deriveStatus(existing.totalQuantity, qty),
+    availableQuantity: newAvailable,
+    status: deriveStatus(existing.totalQuantity, newAvailable),
   };
 
   return {
@@ -200,7 +273,7 @@ export function updateDonationAvailableQuantity(
             timestamp: now,
             category: 'donation',
             summary: `Available stock adjusted on ${updated.id}`,
-            detail: `Set available quantity to ${qty} of ${updated.totalQuantity} ${ITEM_TYPE_LABELS[updated.itemType].toLowerCase()}.`,
+            detail: `Set available quantity to ${newAvailable} of ${updated.totalQuantity} ${ITEM_TYPE_LABELS[updated.itemType].toLowerCase()}.`,
             actor,
           },
           ...state.activities,
