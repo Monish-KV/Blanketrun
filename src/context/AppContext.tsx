@@ -362,8 +362,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const warmthGaps = useMemo(() => calculateAllWarmthGaps(state.shelters), [state.shelters]);
 
   const allocationPlan = useMemo(
-    () => generateAllocationPlan(state.shelters, state.donations, warmthGaps),
-    [state.shelters, state.donations, warmthGaps]
+    () => generateAllocationPlan(state.shelters, state.donations, warmthGaps, state.allocations),
+    [state.shelters, state.donations, warmthGaps, state.allocations]
   );
 
   const metrics = useMemo<DashboardMetrics>(() => {

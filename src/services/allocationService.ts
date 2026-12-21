@@ -52,6 +52,20 @@ export function approveAllocation(
   if (qty <= 0) {
     return { ok: false, error: 'Allocation quantity must be greater than 0.' };
   }
+  if (
+    !Number.isFinite(donation.totalQuantity) ||
+    !Number.isInteger(donation.totalQuantity) ||
+    donation.totalQuantity <= 0 ||
+    !Number.isFinite(donation.availableQuantity) ||
+    !Number.isInteger(donation.availableQuantity) ||
+    donation.availableQuantity < 0 ||
+    donation.availableQuantity > donation.totalQuantity
+  ) {
+    return {
+      ok: false,
+      error: `Source donation ${donation.id} has invalid inventory quantities and cannot be allocated.`,
+    };
+  }
   const allocatedFromRecords = getAllocatedQuantityFromRecords(state.allocations, donation.id);
   const unallocatedByRecords = Math.max(0, donation.totalQuantity - allocatedFromRecords);
   const effectiveAvailable = Math.min(donation.availableQuantity, unallocatedByRecords);
